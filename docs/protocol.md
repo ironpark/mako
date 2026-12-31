@@ -1533,7 +1533,7 @@ A daemon multiplexes three virtual IVNP destination ports:
 |---|---|
 | `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers with an active control session that the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
 | `4244` (control) | Single persistent bidirectional control stream per peer carrying bounded framed trust introductions, access requests, and 15 s keepalive pings/pongs (with a 10 s initial handshake deadline and 45 s rolling read deadline). Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
-| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB when the receiver trusts the sender, 1 MiB when only the sender trusts the receiver), and zstd-compressed protobuf payload, whole or as a patch, answered with the number of the state the receiver has (see [State patches](#state-patches)); accepted only from peers where at least one direction of trust holds. |
+| `4245` (state) | Dedicated `NodeState` streams, of one push or [kept for the following](#kept-states), each push an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB when the receiver trusts the sender, 1 MiB when only the sender trusts the receiver), and zstd-compressed protobuf payload, whole or as a patch, answered with the number of the state the receiver has (see [State patches](#state-patches)); accepted only from peers where at least one direction of trust holds. |
 
 Each control frame on destination port `4244` is a 1-byte type tag followed
 by a 4-byte big-endian length (at most 16 KiB) and payload: JSON for trust
@@ -1547,13 +1547,14 @@ node record, OS/architecture, optional SSH vouching certificate (`cert`),
 and monotonic trust generation:
 
 ```
-{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "cert": {"owner": …, "sig": …, "expires": …}}}
-{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "cert": …}, "verdict": {"trusts": true, "gen": 1}}
+{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "keeps_states": true, "cert": {"owner": …, "sig": …, "expires": …}}}
+{"seq": 1, "intro": {"node": "<node ID>", "name": "<node name>", "os": "darwin", "arch": "arm64", "keeps_states": true, "cert": …}, "verdict": {"trusts": true, "gen": 1}}
 {"seq": 1, "verdict": {"trusts": true, "gen": 1}}
 ```
 
 `os` and `arch` are what the host runs on, as Go names them, so even a node
-that lets in neither has them. `cert` is present when an SSH key vouches for
+that lets in neither has them. `keeps_states` says how it takes states; see
+[States without news](#kept-states). `cert` is present when an SSH key vouches for
 the host (see [Access](#access)). Each side decides from the other's
 introduction whether it lets the other in, and re-runs the exchange on the
 control stream whenever its keys change or its certificate renews. Revoking
@@ -1567,8 +1568,8 @@ is let in, its port `4243` streams are reset.
 
 **State.** Each daemon sends its `NodeState` over a dedicated `portState`
 (`4245`) stream, checking every second and sending when its state has changed,
-and every 5 seconds regardless, and to a peer at once when the two introduce
-themselves:
+and every 5 seconds regardless, [unless it says nothing new](#kept-states),
+and to a peer at once when the two introduce themselves:
 
 ```proto
 message NodeState {
@@ -1624,6 +1625,28 @@ here. A receiver that has another state than `base` takes nothing and answers
 with what it has, and the sender sends the same state whole at once, under
 the same number. Both keep only the last state agreed on, for as long as
 their control session lasts, and none over 1 MiB, which always goes whole.
+
+<a id="kept-states"></a>
+**States without news.** A host whose introduction has `keeps_states` reads
+one state after another on a stream, and takes each as said again until the
+next. To such a peer
+
+- the stream of the first state is kept, and the following go over it, each
+  answered before the next. One that breaks, or gives no answer, is closed,
+  and the state goes over a new one. The streams go with the control session
+  and, once they carried what only a peer let in is sent, with that trust;
+- a state that differs from the one the peer answered it has only in when
+  nodes were last seen (`last_seen`) is not sent, for up to a minute: a node
+  known from others alone is dropped when none has seen it for minutes.
+
+Instead the ping each end sends on the control stream every 15 seconds has the
+number of the state that holds as its payload, 8 bytes, big-endian. It has
+none when the daemon has not looked at its state in the last 10 seconds, or
+the peer has not the state. While a state is no older than 20 seconds, or a
+ping named it no longer ago, the receiver hands it to its daemon again every
+5 seconds, which so hears of its peers as if each had been sent. A peer
+without `keeps_states` is sent each state on a stream of its own, every 5
+seconds, and pinged without a number.
 
 A daemon of a build before patches closes the stream without an answer. It is
 sent every state whole, as it always was, and an answer to it goes unread, so

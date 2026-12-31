@@ -319,6 +319,10 @@ func (d *Daemon) listNodes(forPeer bool) []*protocol.Node {
 		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
 		r := routes[node.GetId()]
 		node.Hops, node.Via, node.SessionsLeftOut, node.RouteSeq = r.Hops, r.Via, false, 0
+		if r.Hops > 0 {
+			// Its peers say it is there, and not each time when they saw it.
+			node.LastSeen = timestamppb.Now()
+		}
 		d.linkState(node)
 		out = append(out, node)
 	}

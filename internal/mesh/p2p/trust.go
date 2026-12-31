@@ -60,6 +60,9 @@ type intro struct {
 	OS   string `json:"os,omitempty"`   // as Go names it: darwin, linux, windows, android
 	Arch string `json:"arch,omitempty"` // as Go names it: arm64, amd64, ...
 	Cert *Cert  `json:"cert,omitempty"`
+	// KeepsStates says it reads one state after another on a stream, and takes
+	// each as said again until the next; see statekeep.go.
+	KeepsStates bool `json:"keeps_states,omitempty"`
 }
 
 // verdict is whether a host lets the other in, stamped with the sender's
@@ -105,6 +108,8 @@ type Peer struct {
 	Trusts bool          // this host lets it in
 	// TrustedBy says the peer lets this host in.
 	TrustedBy bool
+	// KeepsStates says the peer's build takes states as intro.KeepsStates has it.
+	KeepsStates bool
 }
 
 // Record is the ID the peer is shown by: its node ID or, while another peer
@@ -748,7 +753,7 @@ func (t *trust) exchange(p PeerID, sess *ctrlSession, st *trustState) {
 
 	t.applyExchange(p, sess, st, gen, resp.reply.Verdict.Gen, certExpires, Peer{
 		ID: p, Node: resp.reply.Intro.Node, Name: resp.reply.Intro.Name,
-		OS: resp.reply.Intro.OS, Arch: resp.reply.Intro.Arch,
+		OS: resp.reply.Intro.OS, Arch: resp.reply.Intro.Arch, KeepsStates: resp.reply.Intro.KeepsStates,
 		Key: sess.remoteKey, Owner: owner, Addr: sess.peerAddr(),
 		Trusts: trusts, TrustedBy: resp.reply.Verdict.Trusts,
 	})
@@ -844,7 +849,7 @@ func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
 	}
 	t.applyExchange(p, sess, pending.st, pending.localGen, msg.Verdict.Gen, pending.certExpires, Peer{
 		ID: p, Node: pending.theirs.Node, Name: pending.theirs.Name,
-		OS: pending.theirs.OS, Arch: pending.theirs.Arch,
+		OS: pending.theirs.OS, Arch: pending.theirs.Arch, KeepsStates: pending.theirs.KeepsStates,
 		Key: sess.remoteKey, Owner: pending.owner, Addr: sess.peerAddr(),
 		Trusts: pending.trusts, TrustedBy: msg.Verdict.Trusts,
 	})

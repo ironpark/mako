@@ -264,39 +264,67 @@ func (h *Host) acceptStateLoop() {
 	}
 }
 
+// handleStateConn takes in the states conn carries: one, or, from a peer that
+// keeps the stream, one after another until the link goes.
 func (h *Host) handleStateConn(conn net.Conn) {
 	defer conn.Close()
-	// The answer is written with the bounds on states let go, so that a peer
-	// slow to take it holds up no state.
-	if answer, ok := h.takeStateConn(conn); ok {
-		answerState(conn, answer)
+	remote, sess, ok := h.stateConnSession(conn)
+	if !ok || !h.registerStateConn(remote, sess, false, conn) {
+		resetConn(conn)
+		return
+	}
+	defer h.unregisterStateConn(remote, conn)
+	var next []byte // the header of a state after the first
+	for {
+		// The answer is written with the bounds on states let go, so that a
+		// peer slow to take it holds up no state.
+		answer, ok := h.takeStateConn(conn, remote, sess, next)
+		if !ok || answerState(conn, answer) != nil {
+			return
+		}
+		if next == nil {
+			p, ok := h.trust.getForSession(remote, sess)
+			if !ok || !p.KeepsStates {
+				return
+			}
+			defer sess.keptIn.Add(-1)
+			if sess.keptIn.Add(1) > maxKeptStates {
+				return
+			}
+			next = make([]byte, stateHeader)
+		}
+		// It waits for the next as long as the link stands: with the link the
+		// stream is reset.
+		_ = conn.SetReadDeadline(time.Time{})
+		if _, err := io.ReadFull(conn, next); err != nil {
+			return
+		}
 	}
 }
 
-// takeStateConn takes in the state conn carries, and returns the answer to
-// it, false when there is none.
-func (h *Host) takeStateConn(conn net.Conn) (answer uint64, taken bool) {
-	resetAndClose := func() { resetConn(conn) }
+// stateConnSession is the peer conn is from, and its control session.
+func (h *Host) stateConnSession(conn net.Conn) (PeerID, *ctrlSession, bool) {
 	info, ok := ivnp.ConnInfo(conn)
 	if !ok {
-		resetAndClose()
-		return 0, false
+		return "", nil, false
 	}
 	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
 	if err != nil {
-		resetAndClose()
-		return 0, false
+		return "", nil, false
 	}
 	remote, err := ParsePeerID(host)
 	if err != nil {
-		resetAndClose()
-		return 0, false
+		return "", nil, false
 	}
 	sess := h.getControl(remote)
-	if sess == nil || sess.isClosed() {
-		resetAndClose()
-		return 0, false
-	}
+	return remote, sess, sess != nil
+}
+
+// takeStateConn takes in the next state conn carries, whose header is hdr or,
+// when that is nil, to be read, and returns the answer to it, false when there
+// is none.
+func (h *Host) takeStateConn(conn net.Conn, remote PeerID, sess *ctrlSession, hdr []byte) (answer uint64, taken bool) {
+	resetAndClose := func() { resetConn(conn) }
 	// Bound concurrent inbound state streams per peer session separately from
 	// handlerSem so portState traffic cannot starve frameAccessReq.
 	select {
@@ -306,11 +334,6 @@ func (h *Host) takeStateConn(conn net.Conn) (answer uint64, taken bool) {
 		resetAndClose()
 		return 0, false
 	}
-	if !h.registerStateConn(remote, sess, false, conn) {
-		resetAndClose()
-		return 0, false
-	}
-	defer h.unregisterStateConn(remote, conn)
 	if h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
 		return 0, false
@@ -383,9 +406,11 @@ func (h *Host) takeStateConn(conn net.Conn) (answer uint64, taken bool) {
 		limit = maxUntrustedStateBytes
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(trustTimeout))
-	var hdr [12]byte
-	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
-		return 0, false
+	if hdr == nil {
+		hdr = make([]byte, stateHeader)
+		if _, err := io.ReadFull(conn, hdr); err != nil {
+			return 0, false
+		}
 	}
 	size := binary.BigEndian.Uint32(hdr[8:12])
 	in := packedState{seq: binary.BigEndian.Uint64(hdr[0:8]), patch: size&statePatch != 0}

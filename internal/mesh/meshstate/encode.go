@@ -3,12 +3,14 @@
 package meshstate
 
 import (
+	"hash/maphash"
 	"log/slog"
 	"strings"
 	"sync"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -54,9 +56,35 @@ func (e *Encoder) Encode(kind Kind, st *protocol.NodeState) *State {
 		e.log.Error("this node's state cannot be encoded; its peers are sent the last that could", "err", err)
 		return e.last[kind]
 	}
-	e.last[kind] = New(b)
-	return e.last[kind]
+	s := New(b)
+	s.still = e.stillness(st)
+	e.last[kind] = s
+	return s
 }
+
+// stillness is a sum of st but for when each node was last seen, 0 for none:
+// that moves on though nothing happens.
+func (e *Encoder) stillness(st *protocol.NodeState) uint64 {
+	nodes := append([]*protocol.Node{st.GetNode()}, st.GetPeers()...)
+	seen := make([]*timestamppb.Timestamp, len(nodes))
+	for i, n := range nodes {
+		if n != nil {
+			seen[i], n.LastSeen = n.LastSeen, nil
+		}
+	}
+	b, err := e.marshal(st)
+	for i, n := range nodes {
+		if n != nil {
+			n.LastSeen = seen[i]
+		}
+	}
+	if err != nil {
+		return 0
+	}
+	return maphash.Bytes(stillSeed, b)
+}
+
+var stillSeed = maphash.MakeSeed()
 
 // mend is st with the text that is not UTF-8 replaced.
 func (e *Encoder) mend(st *protocol.NodeState) *protocol.NodeState {

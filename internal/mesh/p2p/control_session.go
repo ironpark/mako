@@ -64,6 +64,8 @@ type ctrlSession struct {
 	held   heldState
 	sentMu sync.Mutex
 	sent   sentState
+	out    net.Conn     // the stream kept for the states to the peer
+	keptIn atomic.Int32 // the streams kept for states of the peer
 
 	pingCh            chan struct{}
 	pongCh            chan struct{}
@@ -424,12 +426,12 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 					return
 				}
 			case <-sess.pingCh:
-				if err := sess.sendRaw(framePing, nil); err != nil {
+				if err := sess.ping(); err != nil {
 					sess.close()
 					return
 				}
 			case <-ticker.C:
-				if err := sess.sendRaw(framePing, nil); err != nil {
+				if err := sess.ping(); err != nil {
 					sess.close()
 					return
 				}
@@ -437,32 +439,12 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		}
 	}()
 
-	// Single ordered, latest-wins state consumer per session so NodeState
-	// snapshots cannot race out of order across ephemeral portState streams.
+	// One consumer of states per session, so that they do not race out of
+	// order across streams.
 	stateDone := make(chan struct{})
 	go func() {
 		defer close(stateDone)
-		var lastSeq uint64
-		for {
-			select {
-			case <-sess.closed:
-				return
-			case <-h.done:
-				return
-			case <-sess.stateNotify:
-				env, ok := sess.takePendingState()
-				if !ok {
-					continue
-				}
-				if env.seq != 0 && env.seq <= lastSeq {
-					continue
-				}
-				if env.seq > lastSeq {
-					lastSeq = env.seq
-				}
-				h.dispatchState(sess, env)
-			}
-		}
+		h.consumeStates(sess)
 	}()
 
 	var upgradeDone chan struct{}
@@ -607,6 +589,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				sess.deliverAccessResp(msg.Seq)
 			}
 		case framePing:
+			sess.pinged(payload)
 			select {
 			case sess.pongCh <- struct{}{}:
 			default:

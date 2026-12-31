@@ -457,7 +457,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		trust: newTrust(
 			NewKeys(cfg.Dir),
 			NewSSHKeys(cfg.SSHAuthorizedKeys),
-			intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH},
+			intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, KeepsStates: true},
 			cfg.Owner,
 			log,
 		),
@@ -1082,7 +1082,8 @@ func (h *Host) nextStateSeq() uint64 { return h.stateSeq.Add(1) }
 // with a monotonic Host-level sequence number so oversized or timed-out
 // snapshots never disrupt portControl. It goes as a patch from the last state
 // the peer said it has, whole when there is none, and SendState returns once
-// the peer has answered, or gives no answer.
+// the peer has answered, or gives no answer. One that says nothing the peer
+// has not heard does not go; see statekeep.go.
 func (h *Host) SendState(ctx context.Context, id PeerID, st *meshstate.State) error {
 	return h.SendStateFor(ctx, id, false, st)
 }
@@ -1111,6 +1112,10 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, s
 	if !stateAllowed() {
 		return ErrNotTrusted
 	}
+	peer, _ := h.trust.get(id)
+	if peer.KeepsStates && sess.quiet(st) {
+		return nil
+	}
 	seq := h.nextStateSeq()
 
 	sendOnce := func(base uint64, packed []byte) (uint64, error) {
@@ -1125,6 +1130,12 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, s
 		}
 		if !stateAllowed() {
 			return 0, ErrNotTrusted
+		}
+		if answer, sent := h.sendKept(ctx, id, sess, requireTrust, seq, base, packed); sent {
+			return answer, nil
+		}
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
 		}
 		dialCtx, dialCancel := context.WithCancel(ctx)
 		stopHost := context.AfterFunc(h.ctx, dialCancel)
@@ -1151,10 +1162,12 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, s
 			return 0, errGone
 		}
 		stopCtx := context.AfterFunc(ctx, func() { resetConn(conn) })
+		kept := false
 		defer func() {
-			stopCtx()
-			h.unregisterStateConn(id, conn)
-			_ = conn.Close()
+			if stopCtx(); !kept {
+				h.unregisterStateConn(id, conn)
+				_ = conn.Close()
+			}
 		}()
 		if ctx.Err() != nil {
 			resetConn(conn)
@@ -1168,18 +1181,9 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, s
 			resetConn(conn)
 			return 0, ErrNotTrusted
 		}
-		if deadline, ok := ctx.Deadline(); ok {
-			_ = conn.SetWriteDeadline(deadline)
-		} else {
-			_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
-		}
-		if err := writeState(conn, seq, base, packed); err != nil {
-			return 0, err
-		}
-		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
-		return readStateAnswer(ctx, conn)
+		answer, answered, err := exchangeState(ctx, conn, seq, base, packed, !peer.KeepsStates)
+		kept = peer.KeepsStates && err == nil && answered && stopCtx() && sess.keepOut(conn)
+		return answer, err
 	}
 
 	send := func(base uint64, packed []byte) (uint64, error) {

@@ -15,8 +15,9 @@ const MaxBase = 1 << 20
 // never changed. One goes to several peers, some of whom hold the one before
 // it, so what it packs to is kept.
 type State struct {
-	id   uint64
-	data []byte
+	id    uint64
+	data  []byte
+	still uint64 // see Encoder.stillness
 
 	mu      sync.Mutex
 	whole   []byte
@@ -30,6 +31,12 @@ func New(data []byte) *State { return &State{id: lastID.Add(1), data: data} }
 
 // Data is the state's encoding, not to be changed.
 func (s *State) Data() []byte { return s.data }
+
+// Still reports whether s says nothing that last does not, but for when nodes
+// were last seen.
+func (s *State) Still(last *State) bool {
+	return last != nil && s.still != 0 && s.still == last.still
+}
 
 // CanBase reports whether a peer that has s can be sent the next as a patch.
 func (s *State) CanBase() bool { return s != nil && CanBase(s.data) }
