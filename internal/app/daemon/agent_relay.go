@@ -658,7 +658,16 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		if plan.launch != launchOf(req.GetLaunch()) {
 			return nil, errStartChanged
 		}
-		plan.still = func() error { return d.takeRelayedStart(parent, req) }
+		plan.still = func() error {
+			parent, err := d.remoteCaller(parentID, parentNodeID)
+			if err != nil {
+				return err
+			}
+			if d.linkKey(d.folderProject(plan.dir)) != scope {
+				return errStartChanged
+			}
+			return d.takeRelayedStart(parent, req)
+		}
 	}
 	child, err := d.startPlanned(ctx, parentID, parentNodeID, plan)
 	if err != nil {
@@ -673,7 +682,10 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 }
 
 // errRemoteCaller is why an agent of another node starts none here.
-var errRemoteCaller = errors.New("the calling session is not an active messaging agent of this project on this node (ensure both nodes trust each other)")
+var errRemoteCaller = &protocol.CodedError{
+	Code:    protocol.CodeCallerUnknown,
+	Message: "the calling session is not an active messaging agent of this project on this node (ensure both nodes trust each other)",
+}
 
 // remoteCaller is the running session id of another node, node, that asks to
 // start an agent here.
@@ -707,16 +719,15 @@ func (d *Daemon) handleRelayStopAgent(ctx context.Context, stream *transport.Str
 }
 
 func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited, error) {
-	scope := req.GetScope()
 	parentID := strings.TrimSpace(req.GetParentSessionId())
 	parentNodeID := strings.TrimSpace(req.GetParentNodeId())
 	if parentID == "" || parentNodeID == "" || parentNodeID == d.config().NodeID {
 		return nil, errNotLed
 	}
 	saved, exists := d.storeSessions().Get(req.GetSessionId())
-	info, _ := d.storeSessions().Info(req.GetSessionId(), nil)
-	owned := exists && saved.Def.ParentID == parentID && saved.Def.ParentNodeID == parentNodeID && d.linkKey(d.projectScope(info)) == scope
-	if !owned {
+	// Not by its project, which the asker may not know: this node tells of it
+	// only as long as it shares its workspace.
+	if !exists || saved.Def.ParentID != parentID || saved.Def.ParentNodeID != parentNodeID {
 		return nil, errNotLed
 	}
 	if err := d.closeSessionOf(req.GetSessionId(), parentID, parentNodeID); err != nil {

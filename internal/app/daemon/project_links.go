@@ -684,14 +684,20 @@ type startCardInput struct {
 
 func (d *Daemon) linkCard(sender *protocol.SessionInfo, ask linkAsk) *protocol.Approval {
 	if ask.Start != nil {
+		// With the node in the project's name, a front-end from before there
+		// was one says it too.
+		project := ask.OtherName
+		if node := ask.Start.Launch.Node; node != "" {
+			project += " (" + node + ")"
+		}
 		in := startCardInput{
-			Project: ask.OtherName, From: d.projectName(sender), spawnLaunch: ask.Start.Launch,
+			Project: project, From: d.projectName(sender), spawnLaunch: ask.Start.Launch,
 			Name: ask.Start.Args.Name, Task: ask.Start.Args.Prompt,
 		}
 		in.Command = "" // a digest, of no use to anyone
 		input, _ := json.Marshal(in)
 		return &protocol.Approval{
-			Id: ask.ID, Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: ask.OtherName, Input: string(input),
+			Id: ask.ID, Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: project, Input: string(input),
 			// No options: a front-end that does not know the card would offer
 			// them, and show nothing of what they allow.
 			Since: timestamppb.New(ask.Since),
@@ -944,8 +950,8 @@ func (d *Daemon) passStart(ctx context.Context, ask linkAsk) {
 	if !ask.Start.Begun {
 		// Waited for first: what the daemon ends amid is tried by the next.
 		err := d.awaitStart(ctx, ask)
-		if ctx.Err() != nil && ask.Start.Args.Node != "" {
-			return
+		if ctx.Err() != nil && ask.Start.Args.Node != "" || errors.Is(err, errStartAsleep) {
+			return // for the next daemon, or for when the agent runs (passAllowed)
 		}
 		var started agentSummary
 		if err == nil {
@@ -1065,8 +1071,14 @@ func (d *Daemon) settleLinks() {
 	}
 }
 
-// passAllowed does what was asked for and is allowed since.
+// passAllowed does what was asked for and is allowed since, and the starts on
+// other nodes that waited for the agent that asked to run.
 func (d *Daemon) passAllowed() {
+	for _, ask := range d.links.get().Asks {
+		if ask.Allowed && ask.Start != nil && ask.Start.Args.Node != "" && !ask.Start.Begun && d.runs(ask.Session) {
+			d.passHeld(ask)
+		}
+	}
 	for _, ask := range d.allowHeld() {
 		d.passHeld(ask)
 	}
@@ -1089,7 +1101,7 @@ func (d *Daemon) allowHeld() (held []linkAsk) {
 		s, live := d.sessions.get(ask.Session)
 		allowed := workspace.HasLink(st, ask.key())
 		if ask.Start != nil {
-			allowed = live && s.Info().GetState() == protocol.StateRunning && d.mayStart(ask.Session, ask.Project, ask.Other)
+			allowed = d.runs(ask.Session) && d.mayStart(ask.Session, ask.Project, ask.Other)
 		}
 		if ask.Allowed || !allowed {
 			continue
@@ -1142,6 +1154,13 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 	for _, n := range d.nodes() {
 		starting[n.GetId()] = n.GetRevision() >= protocol.RevisionRemoteProjectStarts
 	}
+	team := map[string]bool{} // of other nodes: those peer's agent started, and the one that started it
+	for _, info := range d.remoteChildren(peer.id) {
+		team[info.GetId()] = true
+	}
+	if rec, ok := d.savedRecord(peer.id); ok && rec.Def.ParentNodeID != "" {
+		team[rec.Def.ParentID] = true
+	}
 	for _, info := range slices.Concat(d.listSessions(), d.meshAgents()) {
 		key := d.linkKeyOf(info)
 		if key == own || !d.takesOthersMessages(info) {
@@ -1155,7 +1174,7 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 			p.Starts = allowed[key] && (!d.elsewhere(info) || len(d.projectFoldersForScope(key)) > 0)
 		}
 		p.Starts = p.Starts || allowed[key] && starting[info.GetNodeId()]
-		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info) || d.isLeadOf(peer.id, info.GetId()) || d.isLeadOf(info.GetId(), peer.id))
+		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info) || d.leadsHere(peer.id, info.GetId()) || d.leadsHere(info.GetId(), peer.id) || d.elsewhere(info) && team[info.GetId()])
 		agent := otherAgent{ID: info.GetId(), Agent: info.GetAgent(), Name: d.nameToOthers(info), Messaging: true}
 		if d.elsewhere(info) {
 			agent.Node = d.nodeName(info.GetNodeId())

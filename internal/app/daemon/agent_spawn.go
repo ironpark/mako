@@ -436,6 +436,9 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	scope := d.projectScope(info)
 	if in.Node != "" {
 		pn, rawNode, err := d.resolveProjectNode(scope, info.GetProject(), in.Node)
+		if err == nil {
+			in.Node = pn.ID // and no other that its name could mean
+		}
 		if err != nil || !pn.Local {
 			// What is not known to be of this project is for the node to say.
 			outside := in.Project != "" || in.Folder != "" && !slices.Contains(pn.Folders, in.Folder)

@@ -60,15 +60,18 @@ func (d *Daemon) spawnElsewhere(ctx context.Context, peer *agentPeer, caller *se
 	if plan.scope == own {
 		return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, self, node, plan.in)
 	}
-	// Read before the permission is: one taken back from here on is later, and
-	// the other node refuses it.
-	seen := d.startRemoval(own, plan.scope)
-	if !d.mayStart(peer.id, own, plan.scope) {
+	for {
+		// Read before the permission is: one taken back from here on is later,
+		// and the other node refuses it.
+		seen := d.startRemoval(own, plan.scope)
+		if d.mayStart(peer.id, own, plan.scope) {
+			return d.startElsewhere(ctx, peer.id, own, seen, plan)
+		}
+		// Not asked, it was allowed meanwhile.
 		if held, asked, err := d.askToStart(peer, plan, project); asked || err != nil {
 			return held, err
 		}
 	}
-	return d.startElsewhere(ctx, peer.id, own, seen, plan)
 }
 
 // askPlan asks the node in names what it would run for the agent of session
@@ -97,6 +100,10 @@ func (d *Daemon) askPlan(ctx context.Context, parent, own string, in spawnAgentA
 	return plan, cmp.Or(protocol.SanitizeTitleLine(planned.GetProjectName()), plan.launch.Folder), nil
 }
 
+// errStartAsleep is a start allowed on another node while the agent that asked
+// does not run: that node starts none for it. It waits for the agent.
+var errStartAsleep = errors.New("the agent that asked does not run")
+
 // awaitStart waits until the node of ask, a start the user allowed, would make
 // it: a daemon just started has yet to hear of it, and it of this one's agents.
 // It returns why it would not, as soon as waiting changes nothing.
@@ -107,24 +114,45 @@ func (d *Daemon) awaitStart(ctx context.Context, ask linkAsk) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, meshAgentWait)
 	defer cancel()
 	await(ctx, func() bool {
-		if err = d.mayStill(ask); err != nil {
+		if !d.runs(ask.Session) {
+			err = errStartAsleep
+			return true
+		}
+		if gone := d.mayStill(ask); gone != nil {
+			err = gone
 			return true
 		}
 		if !d.hasRoute(ask.Start.Args.Node) {
 			err = fmt.Errorf("node %s is not reachable", ask.Start.Launch.Node)
 			return false
 		}
-		var now spawnPlan
-		if now, _, err = d.askPlan(ctx, ask.Session, ask.Project, ask.Start.Args); err != nil {
-			return false
+		now, _, refused := d.askPlan(ctx, ask.Session, ask.Project, ask.Start.Args)
+		if refused != nil {
+			if err == nil || ctx.Err() == nil { // else it says only that time ran out
+				err = refused
+			}
+			return refusedForGood(refused)
 		}
 		now.launch.Node = ask.Start.Launch.Node // it may be called another by now
+		err = nil
 		if now.scope != ask.Other || now.launch != ask.Start.Launch {
 			err = errStartChanged
 		}
 		return true
 	})
 	return err
+}
+
+// refusedForGood reports whether err is a node's answer that asking again in a
+// moment does not change.
+func refusedForGood(err error) bool {
+	return meshreach.Answered(err) && !protocol.HasCode(err, protocol.CodeNodeUnreachable) && !protocol.HasCode(err, protocol.CodeCallerUnknown)
+}
+
+// runs reports whether session id runs on this node.
+func (d *Daemon) runs(id string) bool {
+	s, ok := d.sessions.get(id)
+	return ok && s.Info().GetState() == protocol.StateRunning
 }
 
 // startRemoval is when the user last took back that agents of from start agents
@@ -155,6 +183,7 @@ func (d *Daemon) startElsewhere(ctx context.Context, parent, own string, seen cr
 
 // nodeNamed is the other node an agent names, by its ID or name.
 func (d *Daemon) nodeNamed(query string) (*protocol.Node, error) {
+	query = strings.TrimSpace(query)
 	var found []*protocol.Node
 	for _, n := range d.nodes() {
 		if n.GetId() == query {
@@ -207,8 +236,8 @@ func (d *Daemon) planRelayedStart(ctx context.Context, req *protocol.RelayPlanSt
 	if err != nil {
 		return nil, err
 	}
-	if from := req.GetFromProject(); from == "" || parent.GetAgentProject().GetKey() != from {
-		return nil, errRemoteCaller
+	if err := checkFromProject(parent, req.GetFromProject()); err != nil {
+		return nil, err
 	}
 	plan, err := d.planRelayedSpawn(spawnAgentArgs{
 		Project: strings.TrimSpace(req.GetProject()), Folder: strings.TrimSpace(req.GetFolder()), Agent: strings.TrimSpace(req.GetAgent()), Profile: req.GetProfile(),
@@ -228,6 +257,16 @@ func (d *Daemon) planRelayedStart(ctx context.Context, req *protocol.RelayPlanSt
 	}, nil
 }
 
+// checkFromProject refuses a start for parent, an agent of another node, that is
+// not said to be in project from.
+func checkFromProject(parent *protocol.SessionInfo, from string) error {
+	// The key of a pair is made of two with NUL between (workspace.MessageLink).
+	if from == "" || strings.ContainsRune(from, 0) || parent.GetAgentProject().GetKey() != from {
+		return errRemoteCaller
+	}
+	return nil
+}
+
 // takeRelayedStart takes the word of the node of parent that the user lets it
 // start an agent here, of another project, unless that was taken back since as
 // far as that node knew.
@@ -236,8 +275,11 @@ func (d *Daemon) takeRelayedStart(parent *protocol.SessionInfo, req *protocol.Re
 		return errUnshared
 	}
 	from, to := req.GetFromProject(), req.GetScope()
-	if parent.GetAgentProject().GetKey() != from || from == to {
-		return errRemoteCaller
+	if err := checkFromProject(parent, from); err != nil {
+		return err
+	}
+	if from == to || strings.ContainsRune(to, 0) {
+		return errors.New("not another project")
 	}
 	if d.startRemoval(from, to).After(crdtwire.ToHLC(req.GetSeenRemoval()), workspace.StartLink(from, to)) {
 		return errors.New("the user no longer allows agents of that project to be started from there")

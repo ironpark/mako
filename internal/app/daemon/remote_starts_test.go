@@ -13,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/crdtwire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -57,7 +60,7 @@ func TestAStartOnAnotherNodeWaitsForTheUser(t *testing.T) {
 		t.Fatalf("asked as %+v, with %d running there", asked, len(b.listSessions()))
 	}
 	var in startCardInput
-	if err := json.Unmarshal([]byte(web.Info().GetApproval().GetInput()), &in); err != nil || in.Node != "server" || in.Folder != cleanPath(api) || in.Model != "opus" || in.Project != "API" || in.Task != "Review the API" || in.Command != "" {
+	if err := json.Unmarshal([]byte(web.Info().GetApproval().GetInput()), &in); err != nil || in.Node != "server" || in.Folder != cleanPath(api) || in.Model != "opus" || in.Project != "API (server)" || web.Info().GetApproval().GetDetail() != "API (server)" || in.Task != "Review the API" || in.Command != "" {
 		t.Fatalf("the card says %s, %v", web.Info().GetApproval().GetInput(), err)
 	}
 	answerCard(t, a, web, protocol.DecisionAllow, linkAllowOnce, "")
@@ -147,6 +150,7 @@ func TestARelayedStartIsChecked(t *testing.T) {
 		"caller's node":     func(r *protocol.RelaySpawnAgent) { r.ParentNodeId = "other" },
 		"caller's project":  func(r *protocol.RelaySpawnAgent) { r.FromProject = "project:other" },
 		"another project":   func(r *protocol.RelaySpawnAgent) { r.Scope = "project:other" },
+		"no project":        func(r *protocol.RelaySpawnAgent) { r.FromProject = "project:web\x00" },
 		"another folder":    func(r *protocol.RelaySpawnAgent) { r.Folder = elsewhere },
 		"another launch":    func(r *protocol.RelaySpawnAgent) { r.Launch = &protocol.StartLaunch{Folder: r.Folder, Agent: "claude"} },
 		"nothing allowed":   func(r *protocol.RelaySpawnAgent) { r.Launch = nil },
@@ -213,6 +217,7 @@ func TestANodeThatSharesNoWorkspaceStartsNoneElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ask := allowedStart(t, a, web)
 	stopSharing(b)
 	if _, err := b.planRelayedStart(t.Context(), req); !errors.Is(err, errUnshared) {
 		t.Errorf("planned: %v", err)
@@ -222,6 +227,13 @@ func TestANodeThatSharesNoWorkspaceStartsNoneElsewhere(t *testing.T) {
 		Agent: "claude", Prompt: "work", Folder: plan.GetLaunch().GetFolder(), Launch: plan.GetLaunch(),
 	}); !errors.Is(err, errUnshared) {
 		t.Errorf("started: %v", err)
+	}
+	// Allowed already, it is told at once, and not asked for a minute.
+	begun := time.Now()
+	a.passHeld(ask)
+	a.links.work.Wait()
+	if _, notes := inbox(a, web); len(notes) != 1 || !strings.Contains(notes[0], errUnshared.Error()) || time.Since(begun) > 20*time.Second {
+		t.Errorf("told %q after %v", notes, time.Since(begun))
 	}
 	stopSharing(a)
 	if _, err := a.spawnProjectAgent(t.Context(), a.projectAgents.peer(web.ID()), spawnAgentArgs{Node: "server", Project: "API", Prompt: "work"}); !errors.Is(err, errUnshared) {
@@ -311,4 +323,129 @@ func TestTheProfilesOfANodeOfAnotherProject(t *testing.T) {
 		got, err := a.listAgentProfiles(a.projectAgents.peer(web.ID()), listAgentProfilesArgs{Node: "server"})
 		return err == nil && slices.ContainsFunc(got.Presets, func(p spawnablePreset) bool { return p.Agent == "claude" && p.Profile == "reviewer" })
 	})
+}
+
+// A node that shares its workspace no more does not say which project its
+// agents are in. One in a folder of no project is stopped all the same, by its
+// lead or with it.
+func TestAnAgentOfANodeThatStopsSharingIsStopped(t *testing.T) {
+	a, b, web, _ := startNodes(t)
+	peer := a.projectAgents.peer(web.ID())
+	start := func() string {
+		t.Helper()
+		startIn(t, a, web, spawnAgentArgs{Node: "server", Folder: t.TempDir(), Prompt: "work"})
+		answerCard(t, a, web, protocol.DecisionAllow, linkAllowOnce, "")
+		running := b.listSessions()
+		if len(running) != 1 {
+			t.Fatalf("%d started", len(running))
+		}
+		return running[0].GetId()
+	}
+	unheard := func(child string) {
+		t.Helper()
+		setConfig(b, func(c *config.Config) { c.Workspace.Sync = new(false) })
+		b.pokeStatus()
+		waitFor(t, "its project to be told of no more", func() bool {
+			info := sessionOf(a.remoteChildren(web.ID()), child)
+			return info != nil && info.GetAgentProject() == nil
+		})
+	}
+	child := start()
+	unheard(child)
+	if got, err := a.stopProjectAgent(t.Context(), peer, child); err != nil || !got.Stopped {
+		t.Errorf("not stopped: %+v, %v", got, err)
+	}
+	setConfig(b, func(c *config.Config) { c.Workspace.Sync = nil })
+	child = start()
+	unheard(child)
+	if err := a.closeSession(web.ID()); err != nil {
+		t.Errorf("the lead is not closed: %v", err)
+	}
+	if _, running := b.sessions.get(child); running {
+		t.Error("it runs on")
+	}
+}
+
+// What the user takes back on the node that starts it stops a start that the
+// agent's node, which does not know, asks for.
+func TestAStartTakenBackOnItsNodeIsNotMade(t *testing.T) {
+	a, b, web, _ := startNodes(t)
+	ask := allowedStart(t, a, web)
+	if _, err := b.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{ask.key(): {RemovedAt: &protocol.HLC{Logical: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.takeRelayedSpawn(t.Context(), &protocol.RelaySpawnAgent{
+		ParentSessionId: web.ID(), ParentNodeId: a.config().NodeID, FromProject: ask.Project, Scope: ask.Other, SeenRemoval: crdtwire.FromHLC(ask.Removed),
+		Agent: "claude", Prompt: "work", Folder: ask.Start.Launch.Folder, Launch: ask.Start.Launch.wire(),
+	}); err == nil || !strings.Contains(err.Error(), "no longer allows") || len(b.listSessions()) > 0 {
+		t.Errorf("%d started, %v", len(b.listSessions()), err)
+	}
+}
+
+// A start allowed while the agent that asked does not run waits for it: the
+// other node starts none for an agent that is not there.
+func TestAStartOnAnotherNodeWaitsForItsAgent(t *testing.T) {
+	a, b, web, _ := startNodes(t)
+	ask := allowedStart(t, a, web)
+	a.sessions.remove(web.ID())
+	a.passHeld(ask)
+	a.passAllowed()
+	a.links.work.Wait()
+	if _, notes := inbox(a, web); len(notes) > 0 || len(a.links.get().Asks) != 1 || len(b.listSessions()) > 0 {
+		t.Fatalf("told %q, %d started", notes, len(b.listSessions()))
+	}
+	a.sessions.add(web)
+	a.passAllowed()
+	a.links.work.Wait()
+	if n := len(b.listSessions()); n != 1 || len(a.links.get().Asks) > 0 {
+		t.Errorf("%d started, and %+v is left", n, a.links.get().Asks)
+	}
+}
+
+// What another node answers is final, but for what it may hear of in a moment.
+func TestRefusedForGood(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{&protocol.CodedError{Message: "remote: unknown agent profile"}, true},
+		{errRemoteCaller, false},
+		{protocol.NodeUnreachable("server", protocol.ReachReply, context.DeadlineExceeded), false},
+		{context.DeadlineExceeded, false},
+	} {
+		if got := refusedForGood(c.err); got != c.want {
+			t.Errorf("%v: %v", c.err, got)
+		}
+	}
+}
+
+// A node too old to say what it would run is not asked, and the user neither.
+func TestAnOlderNodeStartsNoneOfAnotherProject(t *testing.T) {
+	a, _, web, _ := startNodes(t)
+	node, err := a.nodeNamed(" server ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node = proto.CloneOf(node)
+	node.Revision = protocol.RevisionRemoteProjectStarts - 1
+	a.peers.upsert(node)
+	_, err = a.spawnProjectAgent(t.Context(), a.projectAgents.peer(web.ID()), spawnAgentArgs{Node: "server", Project: "API", Prompt: "work"})
+	if err == nil || !strings.Contains(err.Error(), "newer Mako") || web.Info().GetApproval() != nil {
+		t.Errorf("asked: %v", err)
+	}
+}
+
+// A sandboxed agent, which starts none in another project, is not told of the
+// agents there.
+func TestASandboxedAgentIsToldNoProfilesElsewhere(t *testing.T) {
+	a, _, web, _ := startNodes(t)
+	rec, _ := a.savedRecord(web.ID())
+	rec.Def.Sandbox = agentspec.SandboxWorkspace
+	seedTestRecordWithRun(t, a, *rec, sessionstore.PhaseLive, sessionstore.ExecState{})
+	if !a.sandboxed(web.ID()) {
+		t.Fatal("not sandboxed")
+	}
+	if got, err := a.listAgentProfiles(a.projectAgents.peer(web.ID()), listAgentProfilesArgs{Node: "server"}); err == nil {
+		t.Errorf("told of %+v", got)
+	}
 }
