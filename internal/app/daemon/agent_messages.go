@@ -23,7 +23,7 @@ import (
 
 const maxAgentMessage = 32 << 10
 const maxAgentInbox = 256
-const maxAgentHistory = 200 // per project, independently of inbox acknowledgement
+const maxAgentHistory = 200 // per project at either end, independently of inbox acknowledgement
 const maxTotalAgentHistory = 500
 const maxAgentHistoryBytes = 512 << 10
 const maxAgentHistoryAge = 7 * 24 * time.Hour
@@ -610,7 +610,8 @@ func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
 	return trimmed
 }
 
-// trimAgentHistoryAt bounds retained history by per-project count, global
+// trimAgentHistoryAt bounds retained history by per-project count, where a
+// message between two projects stays while either has room for it, global
 // count, settled text byte budget, and settled message age while NEVER
 // dropping pending records via age, global count, or byte caps (and never
 // touching delivery inboxes).
@@ -624,7 +625,8 @@ func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMes
 	settledBytes := 0
 	kept := make([]agentMessageRecord, 0, min(len(history), maxTotalAgentHistory))
 	for _, record := range slices.Backward(history) {
-		if counts[record.Project] >= maxAgentHistory {
+		from, to := record.Project, cmp.Or(record.ToProject, record.Project)
+		if counts[from] >= maxAgentHistory && counts[to] >= maxAgentHistory {
 			continue
 		}
 		if record.State != "pending" {
@@ -642,7 +644,10 @@ func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMes
 			settledKept++
 		}
 		kept = append(kept, record)
-		counts[record.Project]++
+		counts[from]++
+		if to != from {
+			counts[to]++
+		}
 		totalCount++
 	}
 	if len(kept) == len(history) {
@@ -660,14 +665,19 @@ func (m *agentMessages) send(from, to, text, project string) (agentMessage, erro
 func (m *agentMessages) sendBetween(from, to, text string, ends messageEnds) (agentMessage, error) {
 	msg := agentMessage{From: from, To: to, Text: text}
 	if ends.from != ends.to {
-		msg.FromProject = protocol.SanitizeTitleLine(ends.fromName)
+		msg.FromProject = headingName(ends.fromName)
 	}
 	return m.addBetween(msg, ends)
 }
 
 // note leaves to a note about the agent from, as a message from it.
 func (m *agentMessages) note(from, to, text, project string) (agentMessage, error) {
-	return m.add(agentMessage{From: from, To: to, Text: text, Note: true}, project)
+	return m.noteBetween(from, to, text, messageEnds{from: project, to: project})
+}
+
+// noteBetween is note of an agent whose project may be another.
+func (m *agentMessages) noteBetween(from, to, text string, ends messageEnds) (agentMessage, error) {
+	return m.addBetween(agentMessage{From: from, To: to, Text: text, Note: true}, ends)
 }
 
 // event leaves to the user's action on one of its blocks, from the window.
@@ -1017,6 +1027,10 @@ func (d *Daemon) readAgentMessages(ctx context.Context, peer *agentPeer, in read
 		allow := func(rec agentMessageRecord) bool {
 			// By the caller's own end: the other's may be of another project.
 			project := rec.projectOf(peer.id)
+			// An earlier build kept the sender's project alone.
+			if rec.ToProject == "" && rec.Message.To == peer.id && (d.leadsHere(peer.id, rec.Message.From) || d.leadsHere(rec.Message.From, peer.id)) {
+				return true
+			}
 			if project == "" || project == callerScope || (callerProject != "" && cleanPath(project) == callerProject) {
 				return true
 			}

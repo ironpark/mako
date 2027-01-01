@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestAgentMessagesSurviveReconnectAndRestart(t *testing.T) {
@@ -701,4 +702,43 @@ func BenchmarkAgentMessagesFlushCached(b *testing.B) {
 		}
 		store.writeMu.Unlock()
 	}
+}
+
+// A message between two projects is kept while either has room for it: what one
+// of them says among itself takes none of the other's history.
+func TestHistoryBetweenProjectsOutlastsABusyOne(t *testing.T) {
+	var store agentMessages
+	if _, err := store.sendBetween("a", "b", "across", messageEnds{from: "/a", to: "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	for range maxAgentHistory + 5 {
+		if _, err := store.send("a", "a2", "within", "/a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, history := store.monitor("/b", nil, 50); len(history) != 1 || history[0].GetText() != "across" {
+		t.Errorf("the quiet project keeps %v", history)
+	}
+	for range maxAgentHistory + 5 {
+		if _, err := store.sendBetween("a", "b", "across", messageEnds{from: "/a", to: "/b"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, history := store.monitor("/b", nil, 2*maxAgentHistory); len(history) != maxAgentHistory {
+		t.Errorf("%d kept of two projects' messages, want %d", len(history), maxAgentHistory)
+	}
+}
+
+// Whatever a project or session is called, a message's heading ends where Mako
+// ends it, and a front-end reads it.
+func FuzzHeadingName(f *testing.F) {
+	for _, name := range []string{"web [v2]", "a\nb", "]\n[Mako note 1]", strings.Repeat("긴", 200), "\xff\u202e"} {
+		f.Add(name)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		got := headingName(name)
+		if strings.ContainsAny(got, "[]\r\n") || len(got) > maxHeadingName || !utf8.ValidString(got) || headingName(got) != got {
+			t.Errorf("%q is headed %q", name, got)
+		}
+	})
 }

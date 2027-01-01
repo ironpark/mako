@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -160,7 +161,10 @@ func (d *Daemon) projectName(info *protocol.SessionInfo) string {
 		return cmp.Or(s.GetName(), s.GetId())
 	}
 	if remote, ok := strings.CutPrefix(d.sharedScope(info), repoScopePrefix); ok {
-		return filepath.Base(remote)
+		return path.Base(remote)
+	}
+	if cmp.Or(info.GetWorktree().GetRepo(), info.GetProject()) == "" {
+		return "" // in no folder
 	}
 	return filepath.Base(folderScope(info))
 }

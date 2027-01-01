@@ -166,7 +166,7 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 		default:
 			text = fmt.Sprintf("Watch %s triggered (%s).", watchID, reason)
 		}
-		if _, err := d.projectAgents.messages.note(in.SessionID, peer.id, text, d.projectScope(callerInfo)); err != nil {
+		if _, err := d.projectAgents.messages.noteBetween(in.SessionID, peer.id, text, d.noteEnds(in.SessionID, callerInfo)); err != nil {
 			d.log.Warn("agent watch: notification not sent", "watch", watchID, "to", peer.id, "target", in.SessionID, "err", err)
 		}
 	}()
@@ -351,11 +351,22 @@ func (d *Daemon) noteRemoteExit(info *protocol.SessionInfo, parentID string, tur
 }
 
 func (d *Daemon) noteParent(info *protocol.SessionInfo, parentID, text string) {
-	project := info.GetProject()
-	if parent, ok := d.sessions.get(parentID); ok {
-		project = d.projectScope(parent.Info())
+	parent, ok := d.storeSessions().Info(parentID, nil) // it may be stopped
+	if !ok {
+		return
 	}
-	if _, err := d.projectAgents.messages.note(info.GetId(), parentID, text, project); err != nil {
+	if _, err := d.projectAgents.messages.noteBetween(info.GetId(), parentID, text, d.noteEnds(info.GetId(), parent)); err != nil {
 		d.log.Warn("agent note: not sent", "parent", parentID, "child", info.GetId(), "err", err)
 	}
+}
+
+// noteEnds is the projects of a note to session to about session about. One of
+// another node that it leads or watches is of its own project.
+func (d *Daemon) noteEnds(about string, to *protocol.SessionInfo) messageEnds {
+	ends := messageEnds{to: d.projectScope(to)}
+	ends.from = ends.to
+	if info, ok := d.storeSessions().Info(about, nil); ok {
+		ends.from = d.projectScope(info)
+	}
+	return ends
 }

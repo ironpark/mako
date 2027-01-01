@@ -422,6 +422,48 @@ func TestAMessageBetweenProjectsIsOfBoth(t *testing.T) {
 	}
 }
 
+// What Mako notes of an agent is of both its project and its lead's, and the
+// lead finds it once awake. A build that kept the sender's project alone left
+// messages that a team still reads.
+func TestALeadFindsNotesOfItsTeamElsewhere(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, t.TempDir())
+	setParent(t, d, other.ID(), lead.ID())
+	peer := d.projectAgents.peer(lead.ID())
+	scope, far := d.projectScope(lead.Info()), d.projectScope(other.Info())
+	if err := d.projectAgents.messages.mutate(func() (messageFile, bool, error) {
+		next := d.projectAgents.messages.copyLocked()
+		next.Next++
+		next.History = append(next.History, agentMessageRecord{
+			Message: agentMessage{ID: next.Next, From: other.ID(), To: lead.ID(), Text: "of an earlier build", Created: time.Now().UTC()}, Project: far, State: "delivered",
+		})
+		return next, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The lead is stopped while its team goes on.
+	d.sessions.remove(lead.ID())
+	d.noteParent(other.Info(), lead.ID(), "It waits on the user.")
+	d.sessions.add(lead)
+
+	got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{IncludeHistory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, m := range got.Messages {
+		texts = append(texts, m.Text)
+	}
+	if !slices.Contains(texts, "of an earlier build") || !slices.Contains(texts, "It waits on the user.") {
+		t.Errorf("the lead finds %q", texts)
+	}
+	for _, project := range []string{scope, far} {
+		if _, seen := d.projectAgents.messages.monitor(project, nil, 50); !slices.ContainsFunc(seen, func(m *protocol.AgentMessage) bool { return m.GetText() == "It waits on the user." }) {
+			t.Errorf("the panel of %s lacks the note", project)
+		}
+	}
+}
+
 // The user put an agent in a sandbox in the team of one outside it: that lead
 // did not start it, so what the agent writes would have it act out there.
 func TestJoiningATeamReachesNoFurtherOutOfTheSandbox(t *testing.T) {
