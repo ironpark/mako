@@ -2,6 +2,29 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.40.0] — 2027-01-01
+
+### Agents across projects and computers
+
+- Agents can message agents in another project once you allow it, both on this computer and on another (`#380`, `#383`, `#387`).
+- Agents can start a new agent in another project once you allow it, locally (`#388`) and on another computer (`#390`). Before anything runs, the desktop and Android cards show the target computer, folder, agent, profile, model, worktree branch and base, sandbox mode, YOLO warning and task, and re-verify the launch settings right before start.
+- Detached approval cards stay attached to their session until answered (`#381`), and permanent cross-project permissions can be reviewed and revoked in **Settings**.
+
+### Multi-computer mesh and reliability
+
+- Replaced hop-only route expiration with Babel-style route sequence numbers (`route_seq`, protocol rev 113) so a computer that goes away drops within a second instead of counting up to eight hops, and confirm unchanged state on keepalive pings without resending snapshots.
+- Multiplexed peer streams over a 2-lane fair wire mux, and guarded live inbound control links so silent or discarded fallback legs cannot supersede an active LAN or overlay connection.
+- Stopped counting daemon-shutdown render cancellations as consecutive plugin crashes, and preserved shell whitespace in policy parsing.
+
+### Desktop GUI, Git and settings
+
+- Fixed a stack overflow when opening a remote node's file browser, kept draft attachment strips to one row (`#382`), kept agent row titles in place (`#384`), refined Git tab rules and list notes (`#385`), wrapped provider host and variable lines (`#386`), and made provider variables selectable while capping long model labels (`#389`).
+
+### Dependencies and CI
+
+- Updated `ggui` to v0.49.0 (`cmd/ggui` v0.29.0, `ggfx` / `ggwd` v0.13.0 under `github.com/ggstaxx`, `zzfx` native renderer and macOS webview file picker `#357`), `ggcode` to v0.4.0, `homun` to v0.17.0, `creack/pty` to v1.1.25 and `omp-rpc`.
+- Upgraded CI test tooling to `ggstaxx/tools@v0.6.0` with schema v4 incremental indexing.
+
 ## [v0.39.0] — 2026-12-31
 
 ### Several computers: less sent between them
@@ -385,7 +408,8 @@ Update every computer to get all of this. Those still on an older version keep w
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.40.0...HEAD
+[v0.40.0]: https://github.com/ironpark/mako/releases/tag/v0.40.0
 [v0.39.0]: https://github.com/ironpark/mako/releases/tag/v0.39.0
 [v0.38.0]: https://github.com/ironpark/mako/releases/tag/v0.38.0
 [v0.37.0]: https://github.com/ironpark/mako/releases/tag/v0.37.0
