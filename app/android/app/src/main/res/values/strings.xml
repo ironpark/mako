@@ -274,6 +274,7 @@
     <string name="project_message_note">The agents there can answer it. It cannot read, watch or stop them. Always lets every agent of the two projects message each other, on all your computers.</string>
     <string name="notice_project_start">%1$s wants to start an agent in another project</string>
     <string name="project_start_title">Let this agent start another in project %1$s?</string>
+    <string name="project_start_node">On %1$s</string>
     <string name="project_start_worktree">In a new worktree</string>
     <string name="project_start_yolo">Runs without asking you</string>
     <string name="project_start_sandboxed">Sandboxed</string>

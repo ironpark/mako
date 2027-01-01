@@ -50,8 +50,8 @@ class ApprovalViewsTest {
 
     @Test
     fun aStartSaysWhatWouldRun() {
-        val got = start("""{"folder":"/src/api","agent":"claude","model":"opus","effort":null,"name":null,"sandbox":"off","task":"Review"}""")
-        assertEquals(HeldStart("/src/api", "claude · opus", "", null, false, "", "Review"), got)
+        val got = start("""{"folder":"/src/api","node":"server","agent":"claude","model":"opus","effort":null,"name":null,"sandbox":"off","task":"Review"}""")
+        assertEquals(HeldStart("/src/api", "server", "claude · opus", "", null, false, "", "Review"), got)
     }
 
     @Test

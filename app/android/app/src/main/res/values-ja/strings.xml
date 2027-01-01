@@ -269,6 +269,7 @@
     <string name="project_message_note">相手のエージェントは返信できます。相手を読み取ったり、監視したり、停止したりはできません。「常に」を選ぶと、すべてのコンピューターで両プロジェクトの全エージェントが互いに送信できます。</string>
     <string name="notice_project_start">%1$sが別のプロジェクトでエージェントを起動しようとしています</string>
     <string name="project_start_title">このエージェントにプロジェクト %1$s での別のエージェントの起動を許可しますか？</string>
+    <string name="project_start_node">%1$s で実行</string>
     <string name="project_start_worktree">新しいワークツリーで実行</string>
     <string name="project_start_yolo">確認なしで実行します</string>
     <string name="project_start_sandboxed">サンドボックス内</string>
