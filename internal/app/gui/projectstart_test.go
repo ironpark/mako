@@ -1,0 +1,45 @@
+//go:build unix
+
+package gui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// The user reads what an agent would start in another project, where and with
+// what freedom, before anything runs there.
+func TestProjectStartCardSaysWhatRunsWhere(t *testing.T) {
+	m, _, _ := metaPromptOfflineModel(t)
+	a := &protocol.Approval{
+		Id: "ask", Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: "api",
+		Input:   `{"project":"api","from_project":"web","folder":"/src/api","agent":"claude","profile":"reviewer","model":"opus","yolo":true,"sandbox":"off","worktree":true,"branch":"paging","task":"Add a cursor to /users"}`,
+		Options: []*protocol.ApprovalOption{{Id: linkAllowSession}, {Id: linkAllowAlways}},
+	}
+	if isBatchSafeApproval(a) {
+		t.Error("allowed along with the rest, unread")
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 900))
+	t.Cleanup(p.Close)
+	p.Frame()
+	sem := p.Semantics().String()
+	for _, want := range []string{
+		Tf("Let this agent start another in project %s?", "api"), "claude · reviewer · opus", "/src/api", "paging", "Add a cursor to /users",
+		T("Runs without asking you"), T("Allow once"), T("Allow for this session"), T("Always allow"), T("Deny"),
+	} {
+		if !strings.Contains(sem, want) {
+			t.Errorf("the card lacks %q:\n%s", want, sem)
+		}
+	}
+	for _, not := range []string{T("In terminal"), T("Sandboxed")} {
+		if strings.Contains(sem, not) {
+			t.Errorf("the card says %q:\n%s", not, sem)
+		}
+	}
+}

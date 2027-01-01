@@ -67,7 +67,10 @@ type settingsState struct {
 	PluginSync    *ggui.StateValue[bool]
 	AgentSync     *ggui.StateValue[bool]
 	// AgentLinks are the pairs of projects whose agents may message each other.
-	AgentLinks     *ggui.StateValue[[][2]string]
+	AgentLinks *ggui.StateValue[[][2]string]
+	// AgentStarts are those of which the agents of the first may start agents
+	// in the second.
+	AgentStarts    *ggui.StateValue[[][2]string]
 	IsolateHome    *ggui.StateValue[bool]
 	AgentMCPMode   *ggui.StateValue[string]
 	AdaptiveTitles *ggui.StateValue[bool]
@@ -170,6 +173,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		PluginSync:            ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
 		AgentLinks:            ggui.State[[][2]string](nil),
+		AgentStarts:           ggui.State[[][2]string](nil),
 		IsolateHome:           ggui.State(cfg.IsolateHome),
 		AdaptiveTitles:        ggui.State(cfg.AdaptiveTitles),
 		FollowUp:              ggui.State(followUpOf(cfg)),

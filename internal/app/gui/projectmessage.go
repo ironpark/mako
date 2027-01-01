@@ -8,7 +8,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
-	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -45,9 +44,9 @@ func approvalDraft(a *protocol.Approval) string {
 	return a.GetId()
 }
 
-// reviewProjectMessage shows the card of session id whole: in Chat, or in
+// reviewOutside shows the card of session id whole: in Chat, or in
 // Needs You for an agent that has none.
-func (m *model) reviewProjectMessage(id string) {
+func (m *model) reviewOutside(id string) {
 	if m.canSwitchSessionView(id) {
 		m.setChatMode(id, true)
 		return
@@ -62,16 +61,7 @@ func (m *model) reviewProjectMessage(id string) {
 // message.
 func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.StateValue[string], key string) []ggui.Widget {
 	r := readProjectMessage(a)
-	allow := func(option string) func() {
-		return func() {
-			m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Option: option})
-			m.clearInboxDeny(id, approvalDraft(a))
-		}
-	}
-	deny := func() {
-		denyWith(m, id, a, signal.Peek(why))
-		m.clearInboxDeny(id, approvalDraft(a))
-	}
+	allow, deny := outsideAnswers(m, id, a, why)
 	messages := make([]ggui.Widget, 0, len(r.Messages))
 	for _, msg := range r.Messages {
 		to := msg.To
@@ -86,13 +76,8 @@ func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.Sta
 			toolBlock(msg.Text, false),
 		).Gap(4).Stretch())
 	}
-	reason := ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() })
-	reason = reason.Key(key)
 	return []ggui.Widget{
-		widget.Row(
-			icon("send-horizontal").Size(16).Color(skin.DotWaiting),
-			widget.Expanded(widget.Text(Tf("Let this agent message project %s?", r.Project)).Size(13.5).Weight(ggui.WeightMedium)),
-		).Gap(8).Align(widget.AlignCenter),
+		outsideHead("send-horizontal", Tf("Let this agent message project %s?", r.Project)),
 		widget.Box(widget.Scroll(widget.Column(messages...).Gap(8).Stretch())).MaxHeight(260),
 		muted(widget.Text(T("The agents there can answer it. It cannot read, watch or stop them.")).Size(12.5)),
 		widget.Wrap(
@@ -100,9 +85,6 @@ func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.Sta
 			ui.Tooltip(ui.Button(T("Always allow"), signal.Action(allow(linkAllowAlways))).Outline(),
 				Tf("Every agent of %s and %s can message the other, on all your computers", r.From, r.Project)),
 		).Gap(8).RunGap(8).Align(widget.AlignCenter),
-		widget.Row(
-			widget.Expanded(m.bindKeymapTextField(reason, nil, nil)),
-			ui.Tooltip(ui.Button(T("Deny"), signal.Action(deny)).Outline(), chordLabel("cmd+.")),
-		).Gap(8).Align(widget.AlignCenter),
+		outsideDeny(m, why, key, deny),
 	}
 }

@@ -14,23 +14,27 @@ import (
 	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
-// The pairs of projects whose agents the user always lets message each other.
-// The card an agent's first message brings adds one; Settings takes it back.
+// The pairs of projects whose agents the user always lets message each other,
+// and those of which the agents of the first may start agents in the second.
+// The card of an agent that asks adds one; Settings takes it back.
 
 // showAgentLinks shows the pairs st holds.
 func (m *model) showAgentLinks(st *protocol.WorkspaceState) {
-	pairs := shared.MessageLinks(st)
-	if !slices.Equal(signal.Peek(m.settings.AgentLinks), pairs) {
-		signal.Set(m.settings.AgentLinks, pairs)
+	show := func(to *ggui.StateValue[[][2]string], pairs [][2]string) {
+		if !slices.Equal(signal.Peek(to), pairs) {
+			signal.Set(to, pairs)
+		}
 	}
+	show(m.settings.AgentLinks, shared.MessageLinks(st))
+	show(m.settings.AgentStarts, shared.StartLinks(st))
 }
 
-// removeAgentLink has the agents of the two projects ask again. It is given
+// removeAgentLink has the agents the entry key is of ask again. It is given
 // apart from the window's document, which has no part of the pairs.
-func (m *model) removeAgentLink(pair [2]string) {
+func (m *model) removeAgentLink(key string) {
 	gen := m.ws.gen
 	m.giveDaemon(&protocol.Workspace{State: &protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
-		shared.MessageLink(pair[0], pair[1]): {RemovedAt: &protocol.HLC{Logical: 1}},
+		key: {RemovedAt: &protocol.HLC{Logical: 1}},
 	}}}, func(ws *protocol.Workspace, err error) {
 		if gen != m.ws.gen {
 			return // an answer of the daemon the window left
@@ -74,21 +78,40 @@ func linkedProjectName(key string, defs projectDefsState, nodes []*protocol.Node
 	return Tf("%s on %s", name, node)
 }
 
-// agentLinksCard lists the pairs, and is away while there are none.
-func agentLinksCard(m *model) ggui.Widget {
+// agentLinksCards list the pairs, of messages and of starts, each away while
+// there are none.
+func agentLinksCards(m *model) ggui.Widget {
+	return widget.Column(
+		linkCard(m, m.settings.AgentLinks, "↔", shared.MessageLink,
+			func(a, b string) string { return Tf("Stop messages between %s and %s", a, b) },
+			func() ggui.Widget {
+				return row(T("Projects that message each other"),
+					T("Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two."), widget.EmptyBox())
+			}),
+		linkCard(m, m.settings.AgentStarts, "→", shared.StartLink,
+			func(a, b string) string { return Tf("Stop agents of %s from starting agents in %s", a, b) },
+			func() ggui.Widget {
+				return row(T("Projects that start agents in another"),
+					T("Agents of the first start agents in the second without asking. Removing a pair also ends what you allowed single sessions."), widget.EmptyBox())
+			}),
+	).Stretch()
+}
+
+// linkCard lists the pairs in of under head, each by arrow and with a button
+// called stop that takes back its entry, key.
+func linkCard(m *model, of *ggui.StateValue[[][2]string], arrow string, key, stop func(a, b string) string, head func() ggui.Widget) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		pairs := signal.Get(m.settings.AgentLinks)
+		pairs := signal.Get(of)
 		if len(pairs) == 0 {
 			return widget.EmptyBox()
 		}
 		defs, nodes, self := signal.Get(m.projectDefs), m.sessions.nodes(), m.sessions.peekConn().Self.GetId()
 		rows := make([]ggui.Widget, 0, len(pairs)+1)
-		rows = append(rows, row(T("Projects that message each other"),
-			T("Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two."), widget.EmptyBox()))
+		rows = append(rows, head())
 		for _, pair := range pairs {
 			a, b := linkedProjectName(pair[0], defs, nodes, self), linkedProjectName(pair[1], defs, nodes, self)
-			rows = append(rows, row(a+" ↔ "+b, "",
-				ui.Button(T("Remove"), func(ggui.UI) { m.removeAgentLink(pair) }).Outline().Name(Tf("Stop messages between %s and %s", a, b))))
+			rows = append(rows, row(a+" "+arrow+" "+b, "",
+				ui.Button(T("Remove"), func(ggui.UI) { m.removeAgentLink(key(pair[0], pair[1])) }).Outline().Name(stop(a, b))))
 		}
 		return card(rows...)
 	})

@@ -71,7 +71,7 @@ func TestAReasonOutlivesAnotherMessage(t *testing.T) {
 
 func TestSettingsListTheLinkedProjects(t *testing.T) {
 	m, _, _ := metaPromptOfflineModel(t)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return agentLinksCard(m) }, ggui.Sz(640, 400))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return agentLinksCards(m) }, ggui.Sz(640, 400))
 	t.Cleanup(p.Close)
 	p.Frame()
 	title := T("Projects that message each other")
@@ -81,9 +81,10 @@ func TestSettingsListTheLinkedProjects(t *testing.T) {
 	at := &protocol.HLC{Logical: 1, NodeId: "n"}
 	m.showAgentLinks(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
 		shared.MessageLink("repo:github.com/x/web", "folder:n:/home/me/api"): {AddedAt: at},
+		shared.StartLink("repo:github.com/x/web", "folder:n:/home/me/docs"):  {AddedAt: at},
 	}})
 	p.Frame()
-	if sem := p.Semantics().String(); !strings.Contains(sem, title) || !strings.Contains(sem, "web") || !strings.Contains(sem, "api") {
+	if sem := p.Semantics().String(); !strings.Contains(sem, title) || !strings.Contains(sem, Tf("%s on %s", "api", "n")+" ↔ web") || !strings.Contains(sem, "web → "+Tf("%s on %s", "docs", "n")) {
 		t.Errorf("the pair is not listed:\n%s", sem)
 	}
 	m.showAgentLinks(nil)

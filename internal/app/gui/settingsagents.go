@@ -735,7 +735,7 @@ func everyAgentSettings(m *model) ggui.Widget {
 				widget.Box(ui.NumberInput(sleepAfter).Range(minSleepAfter, maxSleepAfter).Step(1).Name(T("Minutes before sleep")).BindDisabled(ggui.Not(sleeps))).Width(numberWidth))),
 			isolateHomeRow(m),
 		),
-		agentLinksCard(m),
+		agentLinksCards(m),
 		syncLink(m, m.settings.AgentSync),
 	)
 }
