@@ -5,15 +5,15 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261229030301-83588ff44170
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261231185224-ec57302d1316
 	github.com/coder/websocket v1.8.17
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/ebitengine/purego v0.11.3
-	github.com/ggstaxx/ggcode v0.3.0
+	github.com/ggstaxx/ggcode v0.4.0
 	github.com/ggstaxx/ggfx v0.24.0
 	github.com/ggstaxx/ggpdf v0.0.0-20261228142356-5f3f9b8b45b2
 	github.com/ggstaxx/ggtex v0.0.0-20261229181551-753eb6f20ff6
-	github.com/ggstaxx/ggwd v0.12.2
+	github.com/ggstaxx/ggwd v0.13.0
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
@@ -25,9 +25,9 @@ require (
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.47.0
+	github.com/ironpark/ggui v0.49.0
 	github.com/ironpark/gostty v0.2.0
-	github.com/ironpark/homun v0.16.2
+	github.com/ironpark/homun v0.17.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
 	github.com/ironpark/svgx v0.6.0
