@@ -463,7 +463,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return agentSummary{}, err
 		}
 		if !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
-			if held, asked, err := d.askToStart(peer, plan, d.projectName(&protocol.SessionInfo{Project: plan.dir})); asked || err != nil {
+			if held, asked, err := d.askToStart(peer, d.linkKey(scope), plan, d.projectName(&protocol.SessionInfo{Project: plan.dir})); asked || err != nil {
 				return held, err
 			}
 		}

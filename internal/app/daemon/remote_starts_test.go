@@ -409,6 +409,7 @@ func TestRefusedForGood(t *testing.T) {
 		want bool
 	}{
 		{&protocol.CodedError{Message: "remote: unknown agent profile"}, true},
+		{permanentPlanError{errors.New("it did not say what it would run")}, true},
 		{errRemoteCaller, false},
 		{protocol.NodeUnreachable("server", protocol.ReachReply, context.DeadlineExceeded), false},
 		{context.DeadlineExceeded, false},
@@ -447,5 +448,70 @@ func TestASandboxedAgentIsToldNoProfilesElsewhere(t *testing.T) {
 	}
 	if got, err := a.listAgentProfiles(a.projectAgents.peer(web.ID()), listAgentProfilesArgs{Node: "server"}); err == nil {
 		t.Errorf("told of %+v", got)
+	}
+}
+
+// Disabling workspace sync on the caller's node after a remote start was
+// approved refuses the start instead of forwarding without revocation tracking.
+func TestQueuedRemoteStartRefusedAfterDisablingWorkspaceSync(t *testing.T) {
+	a, b, web, _ := startNodes(t)
+	ask := allowedStart(t, a, web)
+	setConfig(a, func(c *config.Config) { c.Workspace.Sync = new(false) })
+	a.passHeld(ask)
+	a.links.work.Wait()
+	if n := len(b.listSessions()); n != 0 {
+		t.Fatalf("remote start ran after caller disabled workspace sync: %d sessions", n)
+	}
+	_, notes := inbox(a, web)
+	if len(notes) != 1 || !strings.Contains(notes[0], errUnshared.Error()) {
+		t.Fatalf("expected unshared note, got %q", notes)
+	}
+}
+
+// askToStart rejects a mismatched source project key rather than returning
+// (zero, false, nil) and looping when the caller moved projects mid-plan.
+func TestAskToStartRejectsMismatchedSourceProject(t *testing.T) {
+	a, b, web, _ := startNodes(t)
+	peer := a.projectAgents.peer(web.ID())
+	plan := spawnPlan{
+		scope:  b.linkKey(b.folderProject(b.dir)),
+		launch: spawnLaunch{Folder: b.dir, Agent: "claude", Node: "server"},
+		in:     spawnAgentArgs{Node: b.config().NodeID, Folder: b.dir, Agent: "claude", Prompt: "work"},
+	}
+	if _, asked, err := a.askToStart(peer, "project:stale-other", plan, "API"); err == nil || asked {
+		t.Fatalf("expected error on mismatched source key, got asked=%v err=%v", asked, err)
+	}
+}
+
+// A wake-up arriving while a pass worker is unwinding (for example after
+// errStartAsleep) queues a rerun instead of being silently dropped.
+func TestAgentLinksPassRerunsConcurrentWakeup(t *testing.T) {
+	a, _, web, _ := startNodes(t)
+	ask := allowedStart(t, a, web)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runs := 0
+	a.links.pass(ask.ID, func(linkAsk) {
+		runs++
+		if runs == 1 {
+			close(entered)
+			<-release
+		}
+	})
+	<-entered
+	// Simulate launcher.go:601 calling passAllowed while pass #1 is still unwinding.
+	a.links.pass(ask.ID, func(linkAsk) {})
+	close(release)
+	a.links.work.Wait()
+	if runs != 2 {
+		t.Fatalf("expected queued rerun to execute twice, got %d", runs)
+	}
+}
+
+// nodeNamed excludes the local node and direct-SSH hosts.
+func TestNodeNamedSkipsSelf(t *testing.T) {
+	a, _, _, _ := startNodes(t)
+	if n, err := a.nodeNamed(a.config().NodeID); err == nil {
+		t.Fatalf("nodeNamed matched local node: %+v", n)
 	}
 }

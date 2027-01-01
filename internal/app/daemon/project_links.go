@@ -162,19 +162,29 @@ type agentLinks struct {
 	settled map[string]*protocol.ElementMeta
 
 	// work does what was held and is allowed, none once closing is set, and
-	// passing are the requests it is at.
+	// passing are the requests it is at; rerun queues one follow-up pass if a
+	// wake-up arrives while a pass is finishing (e.g., errStartAsleep unwind).
 	work    sync.WaitGroup
 	closing bool
 	passing map[string]bool
+	rerun   map[string]bool
 }
 
 // pass runs fn on the allowed request id as it is now, beside what called it:
-// unless the daemon is closing, or another is at it.
+// unless the daemon is closing. If id is already running, a single rerun is
+// queued so a concurrent wake-up is never dropped.
 func (l *agentLinks) pass(id string, fn func(linkAsk)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	i := slices.IndexFunc(l.data.Asks, func(a linkAsk) bool { return a.ID == id && a.Allowed })
-	if l.closing || l.passing[id] || i < 0 {
+	if l.closing || i < 0 {
+		return
+	}
+	if l.passing[id] {
+		if l.rerun == nil {
+			l.rerun = map[string]bool{}
+		}
+		l.rerun[id] = true
 		return
 	}
 	if l.passing == nil {
@@ -183,12 +193,25 @@ func (l *agentLinks) pass(id string, fn func(linkAsk)) {
 	l.passing[id] = true
 	ask := l.data.Asks[i]
 	l.work.Go(func() {
-		defer func() {
+		for {
+			fn(ask)
 			l.mu.Lock()
-			defer l.mu.Unlock()
-			delete(l.passing, id)
-		}()
-		fn(ask)
+			again := l.rerun[id]
+			delete(l.rerun, id)
+			if !again || l.closing {
+				delete(l.passing, id)
+				l.mu.Unlock()
+				return
+			}
+			j := slices.IndexFunc(l.data.Asks, func(a linkAsk) bool { return a.ID == id && a.Allowed })
+			if j < 0 {
+				delete(l.passing, id)
+				l.mu.Unlock()
+				return
+			}
+			ask = l.data.Asks[j]
+			l.mu.Unlock()
+		}
 	})
 }
 
@@ -217,6 +240,16 @@ func (l *agentLinks) load(dir string) (aside string, err error) {
 		kept.Asks = slices.DeleteFunc(kept.Asks, func(a linkAsk) bool {
 			return a.ID == "" || a.Session == "" || len(a.Messages) == 0 && a.Start == nil && !a.Allowed
 		})
+		// Revision-116 local starts could carry an explicit local Args.Node with
+		// empty Launch.Node; normalize them as local so awaitStart does not wait
+		// for a mesh route to this node after upgrade.
+		for i := range kept.Asks {
+			if s := kept.Asks[i].Start; s != nil && s.Launch.Node == "" && s.Args.Node != "" {
+				cp := *s
+				cp.Args.Node = ""
+				kept.Asks[i].Start = &cp
+			}
+		}
 		l.data = kept
 		return nil
 	})
@@ -589,11 +622,14 @@ func (d *Daemon) askToMessage(peer *agentPeer, info *protocol.SessionInfo, text 
 // askToStart holds the start plan is of, in another project, which the user
 // knows as project, and asks them. It reports whether it did: not when they
 // allowed it meanwhile.
-func (d *Daemon) askToStart(peer *agentPeer, plan spawnPlan, project string) (held agentSummary, asked bool, err error) {
+func (d *Daemon) askToStart(peer *agentPeer, own string, plan spawnPlan, project string) (held agentSummary, asked bool, err error) {
 	info := peer.session.Info()
+	if d.linkKey(d.projectScope(info)) != own {
+		return agentSummary{}, false, errors.New("you moved to another project since")
+	}
 	ask := linkAsk{
 		ID: approvalID(), Session: peer.id, Since: time.Now().UTC(),
-		Project: d.linkKey(d.projectScope(info)), Other: d.linkKey(plan.scope), OtherName: project,
+		Project: own, Other: d.linkKey(plan.scope), OtherName: project,
 		Start: &heldStart{Args: plan.in, Launch: plan.launch},
 	}
 	d.links.asking.Lock()
@@ -1002,6 +1038,9 @@ func (d *Daemon) mayStill(ask linkAsk) error {
 	if d.sandboxed(ask.Session) {
 		return errSandboxProject
 	}
+	if ask.Start != nil && ask.Start.Args.Node != "" && !d.syncsWorkspace() {
+		return errUnshared
+	}
 	if key := ask.key(); removedAt(d.workspace.get(false).GetState(), key).After(ask.Removed, key) {
 		return errStartTakenBack
 	}
@@ -1158,12 +1197,13 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 	for _, n := range d.nodes() {
 		starting[n.GetId()] = n.GetRevision() >= protocol.RevisionRemoteProjectStarts
 	}
-	team := map[string]bool{} // of other nodes: those peer's agent started, and the one that started it
+	type remoteSessionKey struct{ node, id string }
+	team := map[remoteSessionKey]bool{} // of other nodes: those peer's agent started, and the one that started it
 	for _, info := range d.remoteChildren(peer.id) {
-		team[info.GetId()] = true
+		team[remoteSessionKey{info.GetNodeId(), info.GetId()}] = true
 	}
 	if rec, ok := d.savedRecord(peer.id); ok && rec.Def.ParentNodeID != "" {
-		team[rec.Def.ParentID] = true
+		team[remoteSessionKey{rec.Def.ParentNodeID, rec.Def.ParentID}] = true
 	}
 	for _, info := range slices.Concat(d.listSessions(), d.meshAgents()) {
 		key := d.linkKeyOf(info)
@@ -1178,7 +1218,7 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 			p.Starts = allowed[key] && (!d.elsewhere(info) || len(d.projectFoldersForScope(key)) > 0)
 		}
 		p.Starts = p.Starts || allowed[key] && starting[info.GetNodeId()]
-		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info) || d.leadsHere(peer.id, info.GetId()) || d.leadsHere(info.GetId(), peer.id) || d.elsewhere(info) && team[info.GetId()])
+		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info) || d.leadsHere(peer.id, info.GetId()) || d.leadsHere(info.GetId(), peer.id) || d.elsewhere(info) && team[remoteSessionKey{info.GetNodeId(), info.GetId()}])
 		agent := otherAgent{ID: info.GetId(), Agent: info.GetAgent(), Name: d.nameToOthers(info), Messaging: true}
 		if d.elsewhere(info) {
 			agent.Node = d.nodeName(info.GetNodeId())

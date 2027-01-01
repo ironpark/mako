@@ -61,6 +61,9 @@ func (d *Daemon) spawnElsewhere(ctx context.Context, peer *agentPeer, caller *se
 		return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, self, node, plan.in)
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return agentSummary{}, err
+		}
 		// Read before the permission is: one taken back from here on is later,
 		// and the other node refuses it.
 		seen := d.startRemoval(own, plan.scope)
@@ -68,11 +71,18 @@ func (d *Daemon) spawnElsewhere(ctx context.Context, peer *agentPeer, caller *se
 			return d.startElsewhere(ctx, peer.id, own, seen, plan)
 		}
 		// Not asked, it was allowed meanwhile.
-		if held, asked, err := d.askToStart(peer, plan, project); asked || err != nil {
+		if held, asked, err := d.askToStart(peer, own, plan, project); asked || err != nil {
 			return held, err
 		}
 	}
 }
+
+// permanentPlanError marks a local or malformed planning failure that retrying
+// in awaitStart cannot heal.
+type permanentPlanError struct{ err error }
+
+func (e permanentPlanError) Error() string { return e.err.Error() }
+func (e permanentPlanError) Unwrap() error { return e.err }
 
 // askPlan asks the node in names what it would run for the agent of session
 // parent, of project own, and what its user knows the project by.
@@ -81,7 +91,7 @@ func (d *Daemon) askPlan(ctx context.Context, parent, own string, in spawnAgentA
 	defer cancel()
 	node, err := d.nodeNamed(in.Node)
 	if err != nil {
-		return spawnPlan{}, "", err
+		return spawnPlan{}, "", permanentPlanError{err}
 	}
 	planned, err := forward[*protocol.PlannedStart](ctx, d, protocol.TypeRelayPlanStart, &protocol.RelayPlanStart{
 		NodeId: node.GetId(), ParentSessionId: parent, ParentNodeId: d.config().NodeID, FromProject: own,
@@ -93,7 +103,7 @@ func (d *Daemon) askPlan(ctx context.Context, parent, own string, in spawnAgentA
 	plan = spawnPlan{in: in, scope: planned.GetProjectKey(), launch: launchOf(planned.GetLaunch())}
 	// The key of a pair is made of two with NUL between (workspace.MessageLink).
 	if plan.scope == "" || strings.ContainsRune(plan.scope, 0) || plan.launch.Folder == "" || plan.launch.Agent == "" {
-		return spawnPlan{}, "", errors.New("it did not say what it would run")
+		return spawnPlan{}, "", permanentPlanError{errors.New("it did not say what it would run")}
 	}
 	plan.in.Node, plan.in.Project, plan.in.Folder = node.GetId(), "", plan.launch.Folder
 	plan.launch.Node = d.nodeName(node.GetId())
@@ -143,9 +153,13 @@ func (d *Daemon) awaitStart(ctx context.Context, ask linkAsk) (err error) {
 	return err
 }
 
-// refusedForGood reports whether err is a node's answer that asking again in a
-// moment does not change.
+// refusedForGood reports whether err is a node's answer or permanent local
+// refusal that asking again in a moment does not change.
 func refusedForGood(err error) bool {
+	var perm permanentPlanError
+	if errors.As(err, &perm) {
+		return true
+	}
 	return meshreach.Answered(err) && !protocol.HasCode(err, protocol.CodeNodeUnreachable) && !protocol.HasCode(err, protocol.CodeCallerUnknown)
 }
 
@@ -181,11 +195,15 @@ func (d *Daemon) startElsewhere(ctx context.Context, parent, own string, seen cr
 	return d.adoptRemoteChild(parent, in.Agent, child)
 }
 
-// nodeNamed is the other node an agent names, by its ID or name.
+// nodeNamed is the other mesh node an agent names, by its ID or name.
 func (d *Daemon) nodeNamed(query string) (*protocol.Node, error) {
 	query = strings.TrimSpace(query)
+	selfID := d.config().NodeID
 	var found []*protocol.Node
-	for _, n := range d.nodes() {
+	for _, n := range d.nodesForPeer() {
+		if n.GetId() == selfID || isSSHNodeID(n.GetId()) {
+			continue
+		}
 		if n.GetId() == query {
 			return n, nil
 		}
@@ -245,12 +263,12 @@ func (d *Daemon) planRelayedStart(ctx context.Context, req *protocol.RelayPlanSt
 	if err != nil {
 		return nil, err
 	}
-	if err := d.planLaunch(ctx, &plan); err != nil {
-		return nil, err
-	}
 	key := d.linkKey(plan.scope)
 	if key != req.GetFromProject() && !d.syncsWorkspace() {
 		return nil, errUnshared
+	}
+	if err := d.planLaunch(ctx, &plan); err != nil {
+		return nil, err
 	}
 	return &protocol.PlannedStart{
 		ProjectKey: key, ProjectName: d.projectName(&protocol.SessionInfo{Project: plan.dir}), Launch: plan.launch.wire(),

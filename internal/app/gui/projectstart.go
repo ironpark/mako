@@ -124,6 +124,10 @@ func projectStartRows(m *model, id string, a *protocol.Approval, why *ggui.State
 			widget.Expanded(widget.Text(f[1]).Size(12.5).Selectable()),
 		).Gap(8))
 	}
+	grantProject := r.Project
+	if r.Node != "" {
+		grantProject = strings.TrimSuffix(grantProject, " ("+r.Node+")")
+	}
 	return []ggui.Widget{
 		head,
 		widget.Column(facts...).Gap(4).Stretch(),
@@ -133,7 +137,7 @@ func projectStartRows(m *model, id string, a *protocol.Approval, why *ggui.State
 			ui.Tooltip(ui.Button(T("Allow once"), signal.Action(allow(linkAllowOnce))), chordLabel("cmd+enter")),
 			ui.Button(T("Allow for this session"), signal.Action(allow(linkAllowSession))).Outline(),
 			ui.Tooltip(ui.Button(T("Always allow"), signal.Action(allow(linkAllowAlways))).Outline(),
-				Tf("Every agent of %s can start agents in %s, on all your computers", r.From, r.Project)),
+				Tf("Every agent of %s can start agents in %s, on all your computers", r.From, grantProject)),
 		).Gap(8).RunGap(8).Align(widget.AlignCenter),
 		outsideDeny(m, why, key, deny),
 	}
