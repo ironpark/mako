@@ -584,6 +584,7 @@ func (m *model) answerSelected(decision string) {
 	}
 	if outside && a.GetKind() == protocol.ToolProjectStart {
 		m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: decision, Option: linkAllowOnce})
+		m.clearInboxDeny(id, approvalDraft(a))
 		return
 	}
 	m.decide(id, a, decision)()

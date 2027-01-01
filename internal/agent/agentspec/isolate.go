@@ -559,6 +559,22 @@ func captureAgentIsoSnaps(name, iso string, env map[string]string) []pathStatSna
 	return snaps
 }
 
+// IsolatedHomeEnvPeek returns the environment variable overrides that
+// IsolatedHomeEnv would set for agent name without creating directories or
+// touching disk. It returns nil when isolation does not apply or the key is
+// already set in existing.
+func IsolatedHomeEnvPeek(name string, existing map[string]string) map[string]string {
+	key, ok := isolatedHomeSpec(name)
+	if !ok || key == "" || existing[key] != "" {
+		return nil
+	}
+	base, err := IsolatedHomeBase()
+	if err != nil {
+		return nil
+	}
+	return map[string]string{key: filepath.Join(base, name)}
+}
+
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
 // agent name's home directory, unless the relevant variable is already set in
 // existing. It also ensures the target directory structure exists.

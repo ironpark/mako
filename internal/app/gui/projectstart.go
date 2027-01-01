@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -43,9 +44,9 @@ type projectStartRequest struct {
 // readProjectStart reads the card of a, and reports whether it says what would
 // run: one that does not can only be declined.
 func readProjectStart(a *protocol.Approval) (r projectStartRequest, ok bool) {
-	r.Project = a.GetDetail()
 	err := json.Unmarshal([]byte(a.GetInput()), &r)
-	return r, err == nil && r.Folder != "" && r.Agent != "" && r.Task != ""
+	r.Project = cmp.Or(r.Project, a.GetDetail())
+	return r, err == nil && strings.TrimSpace(r.Folder) != "" && strings.TrimSpace(r.Agent) != "" && strings.TrimSpace(r.Task) != ""
 }
 
 // facts are what the user goes by, each with its caption.

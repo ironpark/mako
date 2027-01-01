@@ -293,6 +293,8 @@ func (l *agentLinks) update(id string, fn func(*linkAsk) bool) (found bool, err 
 
 // forget drops what is held of session id, deleted.
 func (l *agentLinks) forget(id string) {
+	l.asking.Lock()
+	defer l.asking.Unlock()
 	held := l.get()
 	if !slices.ContainsFunc(held.Grants, func(g linkGrant) bool { return g.Session == id }) &&
 		!slices.ContainsFunc(held.Asks, func(a linkAsk) bool { return a.Session == id }) {
@@ -785,6 +787,15 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 	if allow && !ask.offers(option) {
 		return linkAsk{}, fmt.Errorf("no such option %q", option)
 	}
+	if allow {
+		info, ok := d.storeSessions().Info(ask.Session, nil)
+		if !ok || d.linkKeyOf(info) != ask.Project {
+			return linkAsk{}, errors.New("the session moved to another project since; ask again")
+		}
+		if ask.Start != nil && d.sandboxed(ask.Session) {
+			return linkAsk{}, errSandboxProject
+		}
+	}
 	if allow && option == linkAllowAlways {
 		// The pair first: kept without the answer it is what the user wants
 		// still, and does what is held (allowHeld), while the other way round
@@ -1050,6 +1061,12 @@ func (d *Daemon) allowHeld() (held []linkAsk) {
 	d.links.asking.Lock()
 	defer d.links.asking.Unlock()
 	st := d.workspace.get(false).GetState()
+	type pendingClear struct {
+		s  *session.Session
+		id string
+	}
+	ready := map[string]linkAsk{}
+	var clears []pendingClear
 	for _, ask := range d.links.get().Asks {
 		s, live := d.sessions.get(ask.Session)
 		allowed := workspace.HasLink(st, ask.key())
@@ -1060,19 +1077,28 @@ func (d *Daemon) allowHeld() (held []linkAsk) {
 			continue
 		}
 		ask.Allowed, ask.Removed = true, removedAt(st, ask.key())
-		if found, err := d.links.update(ask.ID, func(a *linkAsk) bool {
-			*a = ask
-			return true
-		}); err != nil {
-			d.log.Warn("agent links not saved", "err", err)
-			continue
-		} else if !found {
-			continue // its session was deleted
-		}
+		ready[ask.ID] = ask
 		if live {
-			s.ClearDetachedApproval(ask.ID)
+			clears = append(clears, pendingClear{s: s, id: ask.ID})
 		}
-		held = append(held, ask)
+	}
+	if len(ready) == 0 {
+		return nil
+	}
+	if err := d.links.change(func(f *linksFile) error {
+		for i := range f.Asks {
+			if next, ok := ready[f.Asks[i].ID]; ok {
+				f.Asks[i] = next
+				held = append(held, next)
+			}
+		}
+		return nil
+	}); err != nil {
+		d.log.Warn("agent links not saved", "err", err)
+		return nil
+	}
+	for _, c := range clears {
+		c.s.ClearDetachedApproval(c.id)
 	}
 	return held
 }

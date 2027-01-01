@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // startIn asks to start an agent as s would.
@@ -556,5 +557,105 @@ func TestWhatIsAllowedIsDoneOnce(t *testing.T) {
 	}
 	if texts, _ := inbox(d, b); !slices.Equal(texts, []string{"one", "two"}) {
 		t.Errorf("delivered %q", texts)
+	}
+}
+
+// With IsolateHome enabled, the start card reads Claude's isolated home
+// settings rather than the host ~/.claude/settings.json.
+func TestProjectStartReflectsIsolatedHomeSettings(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	makoHome := t.TempDir()
+	hostHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	t.Setenv("HOME", hostHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	// Use a real stub "claude" executable so registry.ByProgram identifies it.
+	binDir := t.TempDir()
+	claudeBin := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.IsolateHome = true
+		c.Agents = maps.Clone(c.Agents)
+		cl := c.Agents["claude"]
+		cl.Command = []string{claudeBin}
+		cl.Env = nil // let IsolateHome supply CLAUDE_CONFIG_DIR
+		c.Agents["claude"] = cl
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Host ~/.claude/settings.json asks; isolated home sets bypassPermissions.
+	if err := os.MkdirAll(filepath.Join(hostHome, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, ".claude", "settings.json"), []byte(`{"permissions":{"defaultMode":"plan"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	isoBase, err := agentspec.IsolatedHomeBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	isoClaude := filepath.Join(isoBase, "claude")
+	if err := os.MkdirAll(isoClaude, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isoClaude, "settings.json"), []byte(`{"permissions":{"defaultMode":"bypassPermissions"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "check isolated yolo"})
+	var in startCardInput
+	if err := json.Unmarshal([]byte(a.Info().GetApproval().GetInput()), &in); err != nil {
+		t.Fatal(err)
+	}
+	if !in.Yolo {
+		t.Fatalf("expected Yolo=true from isolated home settings, got %+v", in)
+	}
+}
+
+// A pending start card from project A cannot grant Always for A->B after the
+// calling session's folder moved to project C.
+func TestStaleCardCannotGrantAlwaysAfterProjectChange(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	askID := a.Info().GetApproval().GetId()
+	oldFrom := d.linkKeyOf(a.Info())
+	targetKey := d.linkKeyOf(b.Info())
+
+	// Reassign caller's folder to a new project C in the workspace.
+	mark := &protocol.HLC{Logical: 1}
+	if _, err := d.workspace.edit(&protocol.WorkspaceState{
+		Projects: map[string]*protocol.ProjectEntry{
+			"proj-c": {
+				Id:        "proj-c",
+				CreatedAt: mark,
+				Name:      &protocol.StringReg{Value: "C"},
+				Roots: map[string]*protocol.ProjectRootEntry{
+					"root-c": {
+						Id:        "root-c",
+						CreatedAt: mark,
+						Locations: map[string]*protocol.ElementMeta{
+							workspace.LocationKey(d.config().NodeID, cleanPath(a.Info().GetProject())): {AddedAt: mark},
+						},
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.workspaceChanged()
+	if got := d.linkKeyOf(a.Info()); got == oldFrom {
+		t.Fatalf("caller project did not change after workspace edit: still %q", got)
+	}
+
+	if _, err := d.settleLinkAsk(a, askID, true, linkAllowAlways); err == nil {
+		t.Fatal("expected settleLinkAsk to reject stale card after caller moved projects")
+	}
+	if d.mayStart(a.ID(), oldFrom, targetKey) {
+		t.Fatal("stale card wrote a permanent Always grant for the old project pair")
 	}
 }

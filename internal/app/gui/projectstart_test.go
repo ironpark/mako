@@ -60,4 +60,25 @@ func TestAnUnreadableProjectStartIsNotAllowed(t *testing.T) {
 	if !strings.Contains(sem, T("Deny")) {
 		t.Errorf("the card cannot be declined:\n%s", sem)
 	}
+	// Keyboard allow in Chat mode must also refuse an unreadable start card.
+	signal.Set(m.layout.Selected, "s")
+	m.setChatMode("s", true)
+	m.answerSelected(protocol.DecisionAllow)
+	if got, _ := m.session("s"); got.GetApproval().GetId() != "ask" {
+		t.Fatalf("keyboard allow cleared unreadable project start card: %+v", got.GetApproval())
+	}
+	// Empty JSON project name falls back to Detail, and blank required fields fail closed.
+	r, ok := readProjectStart(&protocol.Approval{
+		Kind: protocol.ToolProjectStart, Detail: "api",
+		Input: `{"project":"","folder":"/src/api","agent":"claude","task":"do work"}`,
+	})
+	if !ok || r.Project != "api" {
+		t.Fatalf("empty JSON project clobbered Detail: ok=%v r=%+v", ok, r)
+	}
+	if _, ok := readProjectStart(&protocol.Approval{
+		Kind: protocol.ToolProjectStart, Detail: "api",
+		Input: `{"project":"api","folder":"   ","agent":"claude","task":"do work"}`,
+	}); ok {
+		t.Fatal("blank folder was accepted as readable")
+	}
 }

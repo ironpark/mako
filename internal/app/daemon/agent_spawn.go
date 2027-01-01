@@ -609,6 +609,29 @@ func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawn
 	return plan, nil
 }
 
+// withPlannedHome overlays the isolated or sandbox home env that launching
+// agentName would use without creating directories on disk, so RunsUnasked
+// inspects the same settings files the child process will read.
+func (d *Daemon) withPlannedHome(agentName string, launch *agentspec.Launch) {
+	if launch.IsRemoteACP() {
+		return
+	}
+	var env map[string]string
+	if launch.Sandbox == "" {
+		if !d.isolateHome() {
+			return
+		}
+		env = agentspec.IsolatedHomeEnvPeek(agentName, launch.Env)
+	} else {
+		env, _, _ = agentspec.SandboxHomeEnv(agentName)
+	}
+	for k, v := range env {
+		if launch.Env[k] == "" {
+			launch.SetEnv(k, v)
+		}
+	}
+}
+
 // planLaunch makes out what plan runs, which the user is told of before it
 // starts in another project.
 func (d *Daemon) planLaunch(ctx context.Context, plan *spawnPlan) error {
@@ -624,6 +647,7 @@ func (d *Daemon) planLaunch(ctx context.Context, plan *spawnPlan) error {
 	if err := d.checkLaunch(ctx, agentspec.Target(in.Agent, in.Profile), launch); err != nil {
 		return err
 	}
+	d.withPlannedHome(in.Agent, &launch)
 	command, err := json.Marshal([]any{
 		launch.Command, launch.Protocol, launch.ACP, launch.Env, launch.Permission, d.pickedServers(launch.ContextServers), d.projectDirs(plan.dir),
 	})
@@ -669,6 +693,7 @@ func (d *Daemon) checkUnchanged(ctx context.Context, plan spawnPlan, dir string)
 	if err != nil {
 		return err
 	}
+	d.withPlannedHome(plan.in.Agent, &launch)
 	if launch.RunsUnasked(plan.in.Agent) {
 		return errStartUnasked
 	}
