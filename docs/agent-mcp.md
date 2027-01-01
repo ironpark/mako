@@ -464,8 +464,8 @@ A permission is for messages alone: an agent reads, watches and stops none of
 another project. Removing a pair in Settings also ends what the user allowed
 single sessions of the two projects, and withdraws the messages no agent has
 been given yet, which their recipient then finds in no inbox or history, and
-their sender with the state `withdrawn`. One already handed to an agent stays
-with it.
+their sender with the state `withdrawn`, or still `relayed` when it was to
+another node. One already handed to an agent stays with it.
 
 A sandboxed agent writes only to agents of its project no less confined than
 itself, and to the one that started it. It is told of no other project, and the user is not
@@ -473,9 +473,13 @@ asked to let it out. So an agent outside a sandbox can write to a sandboxed one
 of another project, which then cannot answer.
 
 Between two nodes, a message goes as one within a project does: both must let
-each other in, and run a Mako that knows of this, or the agents there are not
-listed. The recipient's node refuses it if the pair was taken back in the
-meantime, and otherwise lets its agents answer without asking again.
+each other in, share their workspace, by which each hears of a pair taken back,
+and run a Mako that knows of this, or the agents there are not listed. The
+recipient's node refuses it if the pair was taken back in the meantime, and
+otherwise lets its agents answer without asking again. What the user allowed
+waits up to a minute for a node that is away, and the agent is told of what was
+not sent. It is not sent either to an agent that has moved to another project
+since the user was asked.
 
 ## Reading another agent
 

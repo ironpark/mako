@@ -259,7 +259,7 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
     WaitCard(s, stringResource(R.string.project_message_title, a.detail), onTerminal = null) {
         Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in held) Column(Modifier.fillMaxWidth()) {
-                Text(if (m.node.isEmpty()) stringResource(R.string.project_message_to, m.to) else stringResource(R.string.project_message_to_on, m.to, m.node), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (m.node.isEmpty()) stringResource(R.string.project_message_to, m.to) else stringResource(R.string.project_message_to_on, m.to, m.node), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
                 Text(m.text, style = MaterialTheme.typography.bodyMedium)
             }
         }

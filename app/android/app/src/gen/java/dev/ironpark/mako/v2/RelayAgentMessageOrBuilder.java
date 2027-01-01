@@ -134,4 +134,26 @@ public interface RelayAgentMessageOrBuilder extends
    * @return The seenRemoval.
    */
   dev.ironpark.mako.v2.HLC getSeenRemoval();
+
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @return The holdId.
+   */
+  java.lang.String getHoldId();
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @return The bytes for holdId.
+   */
+  com.google.protobuf.ByteString
+      getHoldIdBytes();
 }

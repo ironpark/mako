@@ -65,6 +65,7 @@ type messageEnds struct {
 	fromName string // the sender's as the user knows it
 	// link is the user's permission a message goes by, nil where it needs none.
 	link *messageLink
+	hold string // agentMessage.Hold
 }
 
 // messageLink is the user's permission a message went to another project by
@@ -95,13 +96,16 @@ type agentMessage struct {
 	State string `json:"state,omitempty"`
 	// ApprovalID is the card a message held for the user's answer waits on.
 	ApprovalID string `json:"approval_id,omitempty"`
-	// Link is the store's own, and not given out.
+	// Link and Hold are the store's own, and not given out. Hold names a message
+	// that waited for the user's answer, the same each time it is sent: a daemon
+	// that ended before it knew the message went sends it again.
 	Link *messageLink `json:"link,omitempty"`
+	Hold string       `json:"hold,omitempty"`
 }
 
 // given is msg as it is given out.
 func (msg agentMessage) given() agentMessage {
-	msg.Link = nil
+	msg.Link, msg.Hold = nil, ""
 	return msg
 }
 
@@ -726,6 +730,9 @@ func (m *agentMessages) fromUser(to, text, project string) (agentMessage, error)
 // sent it reads whole on this node too.
 func (m *agentMessages) relayed(msg agentMessage, ends messageEnds) error {
 	return m.mutate(func() (messageFile, bool, error) {
+		if _, sent := m.sentLocked(msg); sent {
+			return messageFile{}, false, nil
+		}
 		next := m.copyLocked()
 		next.Version = agentMessageFileVersion
 		next.Next++
@@ -793,22 +800,41 @@ func (m *agentMessages) add(msg agentMessage, project string) (agentMessage, err
 }
 
 func (m *agentMessages) addBetween(msg agentMessage, ends messageEnds) (agentMessage, error) {
-	created, rec, err := m.addLocked(msg, ends)
-	if err == nil && m.added != nil {
+	msg.Hold = ends.hold
+	rec, added, err := m.addLocked(msg, ends)
+	if added && m.added != nil {
 		m.added(rec)
 	}
-	return created, err
+	return rec.Message.given(), err
 }
 
-func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMessage, agentMessageRecord, error) {
+// sentLocked is the record of msg, held for the user's answer, when it was sent
+// before.
+func (m *agentMessages) sentLocked(msg agentMessage) (agentMessageRecord, bool) {
+	if msg.Hold == "" {
+		return agentMessageRecord{}, false
+	}
+	for _, r := range slices.Backward(m.data.History) {
+		if r.Message.Hold == msg.Hold && r.Message.From == msg.From && r.Message.To == msg.To {
+			return r, true
+		}
+	}
+	return agentMessageRecord{}, false
+}
+
+// addLocked leaves msg in the inbox of its recipient, and reports whether it did:
+// one sent before is there already.
+func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (rec agentMessageRecord, added bool, err error) {
 	localOnly := false
 	if m.isSSHSession != nil {
 		localOnly = m.isSSHSession(msg.From) || m.isSSHSession(msg.To)
 	}
 	unasked := msg.fromAgent() && (m.started == nil || !m.started(msg.To, msg.From))
-	var created agentMessage
-	var rec agentMessageRecord
-	err := m.mutate(func() (messageFile, bool, error) {
+	err = m.mutate(func() (messageFile, bool, error) {
+		if was, sent := m.sentLocked(msg); sent {
+			rec = was
+			return messageFile{}, false, nil
+		}
 		to := msg.To
 		if len(m.data.Inboxes[to]) >= maxAgentInbox {
 			return messageFile{}, false, errors.New("recipient inbox is full; read_messages with ack_through to acknowledge received messages")
@@ -816,7 +842,7 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 		next := m.copyLocked()
 		next.Version = agentMessageFileVersion
 		next.Next++
-		created = msg
+		created := msg
 		created.Link = ends.link
 		created.ID, created.Created = next.Next, time.Now().UTC()
 		rec = agentMessageRecord{
@@ -833,12 +859,13 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 		next.addContact(created)
 		next.Inboxes[to] = append(append([]agentMessage(nil), next.Inboxes[to]...), created)
 		next.History = trimAgentHistory(append(next.History, rec))
+		added = true
 		return next, true, nil
 	})
 	if err != nil {
-		return agentMessage{}, agentMessageRecord{}, err
+		return agentMessageRecord{}, false, err
 	}
-	return created.given(), rec, nil
+	return rec, added, nil
 }
 
 func (m *agentMessages) remove(id string) error {

@@ -692,7 +692,10 @@ type RelayAgentMessage struct {
 	// as the sender's node knows; unset for never. The recipient's node refuses
 	// the message when it knows of a later one, and else lets the recipient's
 	// project answer.
-	SeenRemoval   *HLC `protobuf:"bytes,7,opt,name=seen_removal,json=seenRemoval,proto3" json:"seen_removal,omitempty"`
+	SeenRemoval *HLC `protobuf:"bytes,7,opt,name=seen_removal,json=seenRemoval,proto3" json:"seen_removal,omitempty"`
+	// hold_id names a message that waited for the user's answer. A daemon that
+	// ended as it sent it sends it again, and the recipient's node keeps one.
+	HoldId        string `protobuf:"bytes,8,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -774,6 +777,13 @@ func (x *RelayAgentMessage) GetSeenRemoval() *HLC {
 		return x.SeenRemoval
 	}
 	return nil
+}
+
+func (x *RelayAgentMessage) GetHoldId() string {
+	if x != nil {
+		return x.HoldId
+	}
+	return ""
 }
 
 // RelaySpawnAgent asks another node's daemon to spawn an agent session in a
@@ -1017,7 +1027,7 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\x05paths\x18\x03 \x03(\tR\x05paths\x12\x1b\n" +
 	"\tgive_dirs\x18\x04 \x01(\bR\bgiveDirs\"=\n" +
 	"\bProjects\x121\n" +
-	"\bprojects\x18\x01 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"\xf2\x01\n" +
+	"\bprojects\x18\x01 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"\x8b\x02\n" +
 	"\x11RelayAgentMessage\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12&\n" +
 	"\x0ffrom_session_id\x18\x02 \x01(\tR\rfromSessionId\x12\"\n" +
@@ -1026,7 +1036,8 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\x05scope\x18\x05 \x01(\tR\x05scope\x12\x1d\n" +
 	"\n" +
 	"to_project\x18\x06 \x01(\tR\ttoProject\x12/\n" +
-	"\fseen_removal\x18\a \x01(\v2\f.mako.v2.HLCR\vseenRemoval\"\x86\x02\n" +
+	"\fseen_removal\x18\a \x01(\v2\f.mako.v2.HLCR\vseenRemoval\x12\x17\n" +
+	"\ahold_id\x18\b \x01(\tR\x06holdId\"\x86\x02\n" +
 	"\x0fRelaySpawnAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12*\n" +

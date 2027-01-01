@@ -82,7 +82,7 @@ func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.Sta
 			to = Tf("%s on %s", to, msg.Node)
 		}
 		messages = append(messages, widget.Column(
-			muted(widget.Text(Tf("To %s", to)).Size(12).NoWrap().Ellipsis()),
+			muted(widget.Text(Tf("To %s", to)).Size(12)),
 			toolBlock(msg.Text, false),
 		).Gap(4).Stretch())
 	}

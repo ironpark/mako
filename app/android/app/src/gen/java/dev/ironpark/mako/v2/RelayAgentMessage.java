@@ -29,6 +29,7 @@ public  final class RelayAgentMessage extends
     text_ = "";
     scope_ = "";
     toProject_ = "";
+    holdId_ = "";
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -463,6 +464,78 @@ public  final class RelayAgentMessage extends
   private void clearSeenRemoval() {
     seenRemoval_ = null;
     bitField0_ = (bitField0_ & ~0x00000001);
+  }
+
+  public static final int HOLD_ID_FIELD_NUMBER = 8;
+  private java.lang.String holdId_;
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @return The holdId.
+   */
+  @java.lang.Override
+  public java.lang.String getHoldId() {
+    return holdId_;
+  }
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @return The bytes for holdId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getHoldIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(holdId_);
+  }
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @param value The holdId to set.
+   */
+  private void setHoldId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    holdId_ = value;
+  }
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   */
+  private void clearHoldId() {
+
+    holdId_ = getDefaultInstance().getHoldId();
+  }
+  /**
+   * <pre>
+   * hold_id names a message that waited for the user's answer. A daemon that
+   * ended as it sent it sends it again, and the recipient's node keeps one.
+   * </pre>
+   *
+   * <code>string hold_id = 8 [json_name = "holdId"];</code>
+   * @param value The bytes for holdId to set.
+   */
+  private void setHoldIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    holdId_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.RelayAgentMessage parseFrom(
@@ -1023,6 +1096,80 @@ public  final class RelayAgentMessage extends
       return this;
     }
 
+    /**
+     * <pre>
+     * hold_id names a message that waited for the user's answer. A daemon that
+     * ended as it sent it sends it again, and the recipient's node keeps one.
+     * </pre>
+     *
+     * <code>string hold_id = 8 [json_name = "holdId"];</code>
+     * @return The holdId.
+     */
+    @java.lang.Override
+    public java.lang.String getHoldId() {
+      return instance.getHoldId();
+    }
+    /**
+     * <pre>
+     * hold_id names a message that waited for the user's answer. A daemon that
+     * ended as it sent it sends it again, and the recipient's node keeps one.
+     * </pre>
+     *
+     * <code>string hold_id = 8 [json_name = "holdId"];</code>
+     * @return The bytes for holdId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getHoldIdBytes() {
+      return instance.getHoldIdBytes();
+    }
+    /**
+     * <pre>
+     * hold_id names a message that waited for the user's answer. A daemon that
+     * ended as it sent it sends it again, and the recipient's node keeps one.
+     * </pre>
+     *
+     * <code>string hold_id = 8 [json_name = "holdId"];</code>
+     * @param value The holdId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHoldId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setHoldId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * hold_id names a message that waited for the user's answer. A daemon that
+     * ended as it sent it sends it again, and the recipient's node keeps one.
+     * </pre>
+     *
+     * <code>string hold_id = 8 [json_name = "holdId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearHoldId() {
+      copyOnWrite();
+      instance.clearHoldId();
+      return this;
+    }
+    /**
+     * <pre>
+     * hold_id names a message that waited for the user's answer. A daemon that
+     * ended as it sent it sends it again, and the recipient's node keeps one.
+     * </pre>
+     *
+     * <code>string hold_id = 8 [json_name = "holdId"];</code>
+     * @param value The bytes for holdId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHoldIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setHoldIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.RelayAgentMessage)
   }
   @java.lang.Override
@@ -1047,10 +1194,11 @@ public  final class RelayAgentMessage extends
             "scope_",
             "toProject_",
             "seenRemoval_",
+            "holdId_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000";
+              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000\b\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

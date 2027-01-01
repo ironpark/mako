@@ -69,8 +69,8 @@ type linkGrant struct {
 	Node string `json:"node,omitempty"`
 }
 
-// maxRelayedGrants is how many grants of other nodes' sessions are kept, the
-// latest: nothing tells when such a session is deleted.
+// maxRelayedGrants is how many grants of other nodes' sessions are kept, those
+// last used: nothing tells when such a session is deleted.
 const maxRelayedGrants = 256
 
 // linkAsk is a request of a session to write to a project. Its card is shown
@@ -291,56 +291,128 @@ func (d *Daemon) mayMessage(scope, from string, info *protocol.SessionInfo) bool
 // linked reports whether the user allows the agents of sessions from and to,
 // in those projects, to write to each other.
 func (d *Daemon) linked(from, fromProject, to, toProject string) bool {
-	st := d.workspace.get(false).GetState()
-	if workspace.MayMessage(st, fromProject, toProject) {
-		return true
-	}
-	return slices.ContainsFunc(d.links.get().Grants, func(g linkGrant) bool {
+	return linkedBy(d.workspace.get(false).GetState(), d.links.get().Grants, from, fromProject, to, toProject)
+}
+
+// linkedBy is linked by the workspace st and grants.
+func linkedBy(st *protocol.WorkspaceState, grants []linkGrant, from, fromProject, to, toProject string) bool {
+	return workspace.MayMessage(st, fromProject, toProject) || slices.ContainsFunc(grants, func(g linkGrant) bool {
 		return (g.Session == from && g.Project == fromProject && g.Other == toProject ||
 			g.Session == to && g.Project == toProject && g.Other == fromProject) && grantHolds(st, g)
 	})
 }
 
-// takeRelayedLink takes the word of the sender's node that the user lets the
-// sender of req write to the recipient's project, unless the pair was taken
-// back since as far as that node knew, and keeps it, so that the recipient's
-// project can answer. The node is believed as it is about messages within a
-// project.
-func (d *Daemon) takeRelayedLink(req *protocol.RelayAgentMessage) error {
-	sender := d.meshAgent(req.GetFromSessionId())
-	if sender == nil || sender.GetAgentProject().GetKey() != req.GetScope() {
-		return errors.New("the sender is not an agent of the project it says")
+// passage is what is known of a message on its way beside the permissions kept
+// here. The zero one is that of a message just written, which goes by those.
+type passage struct {
+	project string     // the one the user let it into, by its linkKey
+	grant   *linkGrant // what another node says the user allowed, kept once the message is
+	hold    string     // agentMessage.Hold
+}
+
+var (
+	errRecipientMoved = errors.New("it moved to another project since the user was asked")
+	errUnheard        = errors.New("its node cannot be reached, or no longer tells other nodes of it")
+)
+
+// into says why the message does not go into project, nil when it does.
+func (p passage) into(project string) error {
+	if p.project != "" && project != p.project {
+		return errRecipientMoved
 	}
-	info, ok := d.storeSessions().Info(req.GetToSessionId(), nil)
-	if !ok || d.isLocalSSHSession(info.GetId()) || req.GetToProject() == req.GetScope() || d.linkKeyOf(info) != req.GetToProject() {
-		return errNotInProject
+	return nil
+}
+
+// unheard is what the sender is told of a recipient no node tells of. That
+// there is or was one it learns only of what it was let write to.
+func (p passage) unheard() error {
+	if p.project != "" {
+		return errUnheard
 	}
-	st, key := d.workspace.get(false).GetState(), workspace.MessageLink(req.GetScope(), req.GetToProject())
-	removed := removedAt(st, key)
-	if removed.After(crdtwire.ToHLC(req.GetSeenRemoval()), key) {
-		return errors.New("the user no longer allows messages between the two projects")
+	return errNotInProject
+}
+
+// admits says why a message of the agent of session from, in scope, does not go
+// to the one of info, a session of this node: nil when it does.
+func (d *Daemon) admits(by passage, scope, from string, info *protocol.SessionInfo) error {
+	if err := by.into(d.linkKeyOf(info)); err != nil {
+		return err
 	}
-	if d.linked(sender.GetId(), req.GetScope(), info.GetId(), req.GetToProject()) {
+	if d.mayMessage(scope, from, info) || by.grant != nil && isAgent(info) && grantHolds(d.workspace.get(false).GetState(), *by.grant) {
 		return nil
 	}
-	// By the removal this node knows, not the one the other says it does: one
-	// said to be far ahead would outlast the user's taking the pair back.
-	grant := linkGrant{Session: sender.GetId(), Node: sender.GetNodeId(), Project: req.GetScope(), Other: req.GetToProject(), Removed: removed}
-	return d.links.change(func(f *linksFile) error {
-		f.grantRelayed(grant)
+	return errNotInProject
+}
+
+// takeRelayedLink takes the word of the sender's node that the user lets the
+// sender of req write to the recipient's project, unless the pair was taken
+// back since as far as that node knew. It returns the permission to keep once
+// the message is here, so that the recipient's project can answer, and nil when
+// one kept lets it already. The node is believed as it is about messages within
+// a project.
+func (d *Daemon) takeRelayedLink(req *protocol.RelayAgentMessage) (*linkGrant, error) {
+	if !d.syncsWorkspace() {
+		return nil, errors.New("this node does not share its workspace, and takes no messages from other projects of other nodes")
+	}
+	sender := d.meshAgent(req.GetFromSessionId())
+	if sender == nil || sender.GetAgentProject().GetKey() != req.GetScope() {
+		return nil, errors.New("the sender is not an agent of the project it says")
+	}
+	info, ok := d.storeSessions().Info(req.GetToSessionId(), nil)
+	if !ok || req.GetToProject() == req.GetScope() || !d.takesOthersMessages(info) {
+		return nil, errNotInProject
+	}
+	if d.linkKeyOf(info) != req.GetToProject() {
+		return nil, errRecipientMoved
+	}
+	key, seen := workspace.MessageLink(req.GetScope(), req.GetToProject()), crdtwire.ToHLC(req.GetSeenRemoval())
+	removed := removedAt(d.workspace.get(false).GetState(), key)
+	if removed.After(seen, key) {
+		return nil, errors.New("the user no longer allows messages between the two projects")
+	}
+	if seen != removed {
+		// The user allowed this after a removal this node has yet to hear of.
+		// Taken in now, it ends what came before it and not this, and one made
+		// here from now on is later. One stamped too far ahead is left out.
+		d.mergeWorkspace(sender.GetNodeId(), &protocol.Workspace{State: &protocol.WorkspaceState{
+			AgentLinks: map[string]*protocol.ElementMeta{key: {RemovedAt: req.GetSeenRemoval()}},
+		}})
+	}
+	grant := linkGrant{
+		Session: sender.GetId(), Node: sender.GetNodeId(), Project: req.GetScope(), Other: req.GetToProject(),
+		Removed: removedAt(d.workspace.get(false).GetState(), key),
+	}
+	// What lets it already may be less, as what the user allowed the recipient
+	// alone, and is not widened.
+	if !slices.ContainsFunc(d.links.get().Grants, grant.same) && d.linked(sender.GetId(), req.GetScope(), info.GetId(), req.GetToProject()) {
+		return nil, nil
+	}
+	return &grant, nil
+}
+
+// same reports whether g and b are of one session and the same projects.
+func (g linkGrant) same(b linkGrant) bool {
+	return g.Session == b.Session && g.Project == b.Project && g.Other == b.Other
+}
+
+// keepRelayed keeps g, of another node's session, as the one last used.
+func (l *agentLinks) keepRelayed(g linkGrant) error {
+	if held := l.get().Grants; len(held) > 0 && held[len(held)-1] == g {
+		return nil
+	}
+	return l.change(func(f *linksFile) error {
+		f.grantRelayed(g)
 		return nil
 	})
 }
 
 // grant adds g, in place of an earlier one of the same session and projects.
 func (f *linksFile) grant(g linkGrant) {
-	f.Grants = append(slices.DeleteFunc(f.Grants, func(was linkGrant) bool {
-		return was.Session == g.Session && was.Project == g.Project && was.Other == g.Other
-	}), g)
+	f.Grants = append(slices.DeleteFunc(f.Grants, g.same), g)
 }
 
-// grantRelayed is grant for a session of another node, keeping the latest
-// maxRelayedGrants of those.
+// grantRelayed is grant for a session of another node, keeping the
+// maxRelayedGrants of those last used.
 func (f *linksFile) grantRelayed(g linkGrant) {
 	f.grant(g)
 	extra := -maxRelayedGrants
@@ -606,8 +678,11 @@ func (d *Daemon) allowLink(ask linkAsk, always bool) error {
 func (d *Daemon) passHeld(ask linkAsk) {
 	ctx := cmp.Or[context.Context](d.ctx, context.Background())
 	d.links.start(func() {
+		// One wait for all of them: a node away is away for each.
+		heard, cancel := context.WithTimeout(ctx, meshAgentWait)
+		defer cancel()
 		for _, msg := range ask.Messages {
-			err := d.passMessage(ctx, ask, msg)
+			err := d.passMessage(ctx, heard, ask, msg)
 			if ctx.Err() != nil {
 				return
 			}
@@ -643,8 +718,9 @@ func (d *Daemon) passHeld(ask linkAsk) {
 	})
 }
 
-// passMessage sends msg of ask, if its session is where it asked from still.
-func (d *Daemon) passMessage(ctx context.Context, ask linkAsk, msg heldMessage) error {
+// passMessage sends msg, the next of ask, if both its ends are in the projects
+// the user was asked about. It waits for the recipient's node until heard is done.
+func (d *Daemon) passMessage(ctx, heard context.Context, ask linkAsk, msg heldMessage) error {
 	info, ok := d.storeSessions().Info(ask.Session, nil)
 	if !ok || d.linkKey(d.projectScope(info)) != ask.Project {
 		return errors.New("you moved to another project since")
@@ -653,24 +729,23 @@ func (d *Daemon) passMessage(ctx context.Context, ask linkAsk, msg heldMessage) 
 		return err
 	}
 	if msg.Node != "" {
-		d.awaitMeshAgent(ctx, msg.To)
+		await(heard, func() bool { return d.meshAgent(msg.To) != nil })
 	}
-	_, err := d.deliverAgentMessage(ctx, d.projectScope(info), ask.Session, msg.To, msg.Text)
+	_, err := d.deliverAgentMessage(ctx, d.projectScope(info), ask.Session, msg.To, msg.Text, passage{
+		project: ask.Other, hold: fmt.Sprintf("%s/%d", ask.ID, ask.Sent+len(ask.Failed)),
+	})
 	return err
 }
 
-// meshAgentWait is how long a message the user allowed waits for the node of its
-// recipient, which a daemon just started has yet to hear from.
+// meshAgentWait is how long the messages of a card the user allowed wait for the
+// nodes of their recipients, which a daemon just started has yet to hear from.
 const meshAgentWait = time.Minute
 
-// awaitMeshAgent returns once session id of another node is heard of, or after
-// meshAgentWait.
-func (d *Daemon) awaitMeshAgent(ctx context.Context, id string) {
-	ctx, cancel := context.WithTimeout(ctx, meshAgentWait)
-	defer cancel()
+// await returns once ready reports true, or ctx is done.
+func await(ctx context.Context, ready func() bool) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	for d.meshAgent(id) == nil {
+	for !ready() {
 		select {
 		case <-ctx.Done():
 			return
@@ -757,6 +832,8 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 		return nil
 	}
 	own := d.linkKey(self)
+	// Once for all of them: each look goes over every node's sessions.
+	st, grants := d.workspace.get(false).GetState(), d.links.get().Grants
 	byKey := map[string]*otherProject{}
 	for _, info := range slices.Concat(d.listSessions(), d.meshAgents()) {
 		key := d.linkKeyOf(info)
@@ -768,7 +845,7 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 			p = &otherProject{Name: d.projectNameOf(info), Allowed: true}
 			byKey[key] = p
 		}
-		p.Allowed = p.Allowed && d.mayMessage(self, peer.id, info)
+		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info))
 		agent := otherAgent{ID: info.GetId(), Agent: info.GetAgent(), Name: d.nameToOthers(info), Messaging: true}
 		if d.elsewhere(info) {
 			agent.Node = d.nodeName(info.GetNodeId())

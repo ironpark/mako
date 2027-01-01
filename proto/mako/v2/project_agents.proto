@@ -124,6 +124,9 @@ message RelayAgentMessage {
   // the message when it knows of a later one, and else lets the recipient's
   // project answer.
   HLC seen_removal = 7;
+  // hold_id names a message that waited for the user's answer. A daemon that
+  // ended as it sent it sends it again, and the recipient's node keeps one.
+  string hold_id = 8;
 }
 
 // RelaySpawnAgent asks another node's daemon to spawn an agent session in a
