@@ -470,13 +470,13 @@ func browserView(b *browser) ggui.Widget {
 	}).Else(func() ggui.Widget {
 		return widget.Padding(hits.wrapTree(tree), 4, 0, 4, 8)
 	})
-	var list ggui.Widget = widget.Column(columns, hline(), widget.Expanded(content)).Stretch()
+	files := widget.Column(columns, hline(), widget.Expanded(content)).Stretch()
 	// A drop over the list says where it goes.
-	list = ggui.View(b.DropOver, func(over bool) ggui.Widget {
+	list := ggui.View(b.DropOver, func(over bool) ggui.Widget {
 		if over {
-			return widget.Box(list).Border(2, skin.AccentBright)
+			return widget.Box(files).Border(2, skin.AccentBright)
 		}
-		return list
+		return files
 	})
 	// Rows and empty list area share one ContextMenuAt to avoid mounting a
 	// ContextMenuWidget per row.

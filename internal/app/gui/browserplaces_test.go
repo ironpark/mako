@@ -43,6 +43,30 @@ func TestBrowserListsTheNodesProjects(t *testing.T) {
 	}
 }
 
+// The file browser's window shows the folder's files, and keeps them while
+// files dragged from the desktop are held over the list.
+func TestBrowserWindowShowsTheFolder(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.post = func(func()) {} // no daemon to hear from
+	b := newBrowser(m, "mac", "/w")
+	signal.Set(m.files.Dirs, map[string]dirListing{
+		dirKey("mac", "/w"): {Entries: []*protocol.DirEntry{{Name: "src", Dir: true}, {Name: "notes.txt", Size: 5}}},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return browserWindow(b) }, ggui.Sz(860, 560))
+	defer p.Close()
+	for _, over := range []bool{false, true, false} {
+		signal.Set(b.DropOver, over)
+		p.Frame()
+		page := p.Semantics().String()
+		for _, want := range []string{"src", "notes.txt"} {
+			if !strings.Contains(page, want) {
+				t.Fatalf("no %q in the list, files held over it %v:\n%s", want, over, page)
+			}
+		}
+	}
+}
+
 func TestBrowserSortsFoldersFirst(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	items := []fileItem{
