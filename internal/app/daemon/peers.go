@@ -57,10 +57,6 @@ func (d *Daemon) peerStreamLane(ctx context.Context, node *protocol.Node, lane p
 	return stream, err
 }
 
-func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*transport.Stream, *protocol.Node, error) {
-	return d.peerStreamHopLane(ctx, node, p2p.LaneControl)
-}
-
 func (d *Daemon) peerStreamHopLane(ctx context.Context, node *protocol.Node, lane p2p.Lane) (*transport.Stream, *protocol.Node, error) {
 	if isFromPeer(ctx) && config.IsSSHNodeID(node.GetId()) {
 		return nil, nil, errPeerSSHHostDenied

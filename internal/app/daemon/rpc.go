@@ -435,10 +435,6 @@ func (d *Daemon) streamForLane(ctx context.Context, req routed, lane p2p.Lane) (
 	return stream, err
 }
 
-func (d *Daemon) streamForHop(ctx context.Context, req routed) (*transport.Stream, *protocol.Node, error) {
-	return d.streamForHopLane(ctx, req, p2p.LaneControl)
-}
-
 func (d *Daemon) streamForHopLane(ctx context.Context, req routed, lane p2p.Lane) (*transport.Stream, *protocol.Node, error) {
 	node, err := d.nodeFor(ctx, req)
 	if err != nil {
