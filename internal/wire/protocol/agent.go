@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionProjectStarts
+const Revision = RevisionRemoteProjectStarts
+
+// RevisionRemoteProjectStarts adds RelayPlanStart, and RelaySpawnAgent.from_project,
+// seen_removal and launch: an agent starts one in another project on another
+// node once the user allows it.
+const RevisionRemoteProjectStarts = 117
 
 // RevisionProjectStarts adds approvals of kind ToolProjectStart, and the pairs
 // of WorkspaceState.agent_links whose agents start agents in another project.

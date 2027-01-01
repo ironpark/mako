@@ -226,10 +226,8 @@ func (d *Daemon) startedAgent(parent, id string) bool {
 	if rec, ok := d.storeSessions().Get(id); ok {
 		return rec.Def.ParentID == parent && cmp.Or(rec.Def.ParentNodeID, self) == self
 	}
-	for _, info := range d.meshSessions(d.routing()) {
-		if info.GetId() == id && info.GetParentSessionId() == parent && cmp.Or(info.GetParentNodeId(), self) == self {
-			return true
-		}
+	if sessionOf(d.remoteChildren(parent), id) != nil {
+		return true
 	}
 	rc, ok := d.projectAgents.remoteChild(id) // its node's state may not say yet
 	return ok && rc.parentID == parent

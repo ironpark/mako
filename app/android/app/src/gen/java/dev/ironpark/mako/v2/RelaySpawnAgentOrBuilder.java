@@ -189,4 +189,70 @@ public interface RelaySpawnAgentOrBuilder extends
    */
   com.google.protobuf.ByteString
       getFolderBytes();
+
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @return The fromProject.
+   */
+  java.lang.String getFromProject();
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @return The bytes for fromProject.
+   */
+  com.google.protobuf.ByteString
+      getFromProjectBytes();
+
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   * @return Whether the seenRemoval field is set.
+   */
+  boolean hasSeenRemoval();
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   * @return The seenRemoval.
+   */
+  dev.ironpark.mako.v2.HLC getSeenRemoval();
+
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   * @return Whether the launch field is set.
+   */
+  boolean hasLaunch();
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   * @return The launch.
+   */
+  dev.ironpark.mako.v2.StartLaunch getLaunch();
 }

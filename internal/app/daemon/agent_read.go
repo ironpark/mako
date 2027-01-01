@@ -267,7 +267,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 		read = func(ctx context.Context) (*protocol.Chat, error) {
 			return d.chatForSaved(ctx, info, saved, transcript.Span{})
 		}
-	} else if remote := d.remoteAgent(scope, id); remote != nil {
+	} else if remote := d.remoteTeamOr(scope, peer.id, id, false); remote != nil {
 		info = remote
 		read = func(ctx context.Context) (*protocol.Chat, error) {
 			ctx, cancel := context.WithTimeout(ctx, readAgentTimeout)

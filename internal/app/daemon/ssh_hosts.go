@@ -1264,6 +1264,8 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 		r.Project = expand(r.GetProject())
 	case *protocol.RelaySpawnAgent:
 		r.Folder = expand(r.GetFolder())
+	case *protocol.RelayPlanStart:
+		r.Folder = expand(r.GetFolder())
 	case *protocol.RoutineAction:
 		if spec := r.GetSpec(); spec != nil {
 			spec.Project = expand(spec.GetProject())

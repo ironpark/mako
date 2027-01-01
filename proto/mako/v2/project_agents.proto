@@ -144,6 +144,49 @@ message RelaySpawnAgent {
   string name = 7; // optional display name
   string prompt = 8; // initial task prompt
   string folder = 9; // optional working directory on target node
+  // from_project is the caller's AgentProject.key when the user let it start an
+  // agent in another project, whose own key is then scope (revision 117).
+  string from_project = 10;
+  // seen_removal is when the user last took that back, of agent_links, as far as
+  // the caller's node knows; unset for never. The target node refuses the start
+  // when it knows of a later one.
+  HLC seen_removal = 11;
+  // launch is what the user allowed, as the target node planned it. It refuses
+  // the start when it would run another.
+  StartLaunch launch = 12;
+}
+
+// RelayPlanStart asks another node's daemon what it would run if the calling
+// agent started one there, in a project that may be another than its own
+// (revision 117). It answers with PlannedStart, and starts nothing.
+message RelayPlanStart {
+  string node_id = 1; // target node
+  string parent_session_id = 2; // calling session ID
+  string parent_node_id = 3; // calling session's node ID
+  string from_project = 4; // the calling session's AgentProject.key
+  string project = 5; // the project's name or ID there, or the path of a folder of it
+  string folder = 6; // the folder to start in; optional with project
+  string agent = 7;
+  string profile = 8;
+}
+
+// PlannedStart answers RelayPlanStart.
+message PlannedStart {
+  string project_key = 1; // the project it would be in, as AgentProject.key
+  string project_name = 2; // what the user knows it by
+  StartLaunch launch = 3;
+}
+
+// StartLaunch is where and how an agent would be started.
+message StartLaunch {
+  string folder = 1;
+  string agent = 2;
+  string profile = 3;
+  string model = 4;
+  string effort = 5;
+  bool yolo = 6;
+  string sandbox = 7;
+  string command = 8; // a digest of what is run
 }
 
 // RelayStopAgent asks another node's daemon to terminate and remove a child

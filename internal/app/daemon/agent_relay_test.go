@@ -315,9 +315,11 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	if _, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "spawn-b", Agent: "claude", Profile: "manual-only", Prompt: "nope"}); err == nil {
 		t.Fatal("spawned disallowed remote profile")
 	}
-	if _, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "spawn-b", Folder: dirBOther, Agent: "claude", Prompt: "escape"}); err == nil {
-		t.Fatal("spawned into folder outside project on remote node")
+	if held, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "spawn-b", Folder: dirBOther, Agent: "claude", Prompt: "escape"}); err != nil || held.State != messageHeld || held.ID != "" {
+		t.Fatalf("spawned into folder outside project on remote node without the user: %+v, %v", held, err)
 	}
+	a.links.forget(parent.ID())
+	parent.ClearDetachedApproval(parent.Info().GetApproval().GetId())
 	if _, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "spawn-c", Agent: "claude", Prompt: "wrong node"}); err == nil {
 		t.Fatal("spawned onto a node that does not have this project")
 	}
@@ -460,7 +462,7 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 			t.Fatalf("a remote child's report to %s: %+v, want unasked %v", to.id, rec, unasked)
 		}
 	}
-	a.projectAgents.recordRemoteChild(child.Info(), parent.ID(), "")
+	a.projectAgents.recordRemoteChild(child.Info(), parent.ID())
 	if !a.startedAgent(parent.ID(), child.ID()) || a.startedAgent(siblingPeer.id, child.ID()) {
 		t.Fatal("a remote child is not its parent's alone")
 	}

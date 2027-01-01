@@ -3216,5 +3216,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.PauseOutput getPauseOutput();
 
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   * @return Whether the relayPlanStart field is set.
+   */
+  boolean hasRelayPlanStart();
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   * @return The relayPlanStart.
+   */
+  dev.ironpark.mako.v2.RelayPlanStart getRelayPlanStart();
+
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   * @return Whether the plannedStart field is set.
+   */
+  boolean hasPlannedStart();
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   * @return The plannedStart.
+   */
+  dev.ironpark.mako.v2.PlannedStart getPlannedStart();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

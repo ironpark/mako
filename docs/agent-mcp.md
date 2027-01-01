@@ -483,8 +483,7 @@ since the user was asked.
 
 ### Starting an agent in another project
 
-`spawn_agent` also starts an agent in another project of its node, when the user
-allows it: by `project`, the project's name or ID or the absolute path of a
+`spawn_agent` also starts an agent in another project, when the user allows it: by `project`, the project's name or ID or the absolute path of a
 folder of it, or by a `folder` outside the caller's own project. Any folder will
 do, a project of Mako's or not. `list_agents` with `other_projects: true` says
 in `start_allowed` where no one is asked, of the projects it lists: those with an
@@ -493,6 +492,12 @@ agent that takes messages. Of any other, `spawn_agent` tells by its answer.
 Nothing runs until the user answers. `spawn_agent` returns at once with `state:
 "pending_approval"` and an `approval_id`, and a card on the caller's session
 shows the folder, the agent with its model and settings, and the task in full.
+
+With `node`, the project or folder is one of that node. It says what it would
+start, which the card shows with the node's name, and starts it only while that
+is still what it would run. It refuses when the pair was taken back in the
+meantime, as far as it knows. Both nodes have to let each other in, share their
+workspace and run a Mako that knows of this, and a worktree is made on the caller's node alone.
 
 - **Allow once** starts that one. It is started as the card says or not at all:
   when the project or the agent's settings changed since, the caller is told to
@@ -506,8 +511,7 @@ shows the folder, the agent with its model and settings, and the task in full.
 The agent hears in a note what became of it. What it started is of its team: it
 reads, messages and stops it as any it starts, and gets no closer to the other
 agents of that project. To message those is allowed apart. A session has up to 8
-starts waiting, and a sandboxed agent starts none in another project. On another
-node, an agent is started within its own project only.
+starts waiting, and a sandboxed agent starts none in another project.
 
 ## Reading another agent
 

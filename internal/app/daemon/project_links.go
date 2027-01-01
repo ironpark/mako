@@ -340,7 +340,7 @@ func (d *Daemon) elsewhere(info *protocol.SessionInfo) bool {
 // the one of info: it reaches it, or the user allowed it.
 func (d *Daemon) mayMessage(scope, from string, info *protocol.SessionInfo) bool {
 	if d.elsewhere(info) {
-		if d.remoteAgent(scope, info.GetId()) != nil {
+		if d.remoteAgent(scope, info.GetId()) != nil || d.isLeadOf(from, info.GetId()) || d.isLeadOf(info.GetId(), from) {
 			return true
 		}
 	} else if d.reachable(scope, from, info) {
@@ -375,6 +375,7 @@ type passage struct {
 }
 
 var (
+	errUnshared       = errors.New("this node does not share its workspace, by which it would hear of a permission taken back, and takes nothing from other projects of other nodes")
 	errRecipientMoved = errors.New("it moved to another project since the user was asked")
 	errUnheard        = errors.New("its node cannot be reached, or no longer tells other nodes of it")
 )
@@ -416,7 +417,7 @@ func (d *Daemon) admits(by passage, scope, from string, info *protocol.SessionIn
 // a project.
 func (d *Daemon) takeRelayedLink(req *protocol.RelayAgentMessage) (*linkGrant, error) {
 	if !d.syncsWorkspace() {
-		return nil, errors.New("this node does not share its workspace, and takes no messages from other projects of other nodes")
+		return nil, errUnshared
 	}
 	sender := d.meshAgent(req.GetFromSessionId())
 	if sender == nil || sender.GetAgentProject().GetKey() != req.GetScope() {
@@ -428,6 +429,9 @@ func (d *Daemon) takeRelayedLink(req *protocol.RelayAgentMessage) (*linkGrant, e
 	}
 	if d.linkKeyOf(info) != req.GetToProject() {
 		return nil, errRecipientMoved
+	}
+	if d.isLeadOf(sender.GetId(), info.GetId()) || d.isLeadOf(info.GetId(), sender.GetId()) {
+		return nil, nil // of one team
 	}
 	key, seen := workspace.MessageLink(req.GetScope(), req.GetToProject()), crdtwire.ToHLC(req.GetSeenRemoval())
 	removed := removedAt(d.workspace.get(false).GetState(), key)
@@ -582,13 +586,14 @@ func (d *Daemon) askToMessage(peer *agentPeer, info *protocol.SessionInfo, text 
 	return agentMessage{From: peer.id, To: info.GetId(), Text: text, Created: time.Now().UTC(), State: messageHeld, ApprovalID: ask.ID}, nil
 }
 
-// askToStart holds the start plan is of, in another project, and asks the user.
-// It reports whether it did: not when they allowed it meanwhile.
-func (d *Daemon) askToStart(peer *agentPeer, plan spawnPlan) (held agentSummary, asked bool, err error) {
+// askToStart holds the start plan is of, in another project, which the user
+// knows as project, and asks them. It reports whether it did: not when they
+// allowed it meanwhile.
+func (d *Daemon) askToStart(peer *agentPeer, plan spawnPlan, project string) (held agentSummary, asked bool, err error) {
 	info := peer.session.Info()
 	ask := linkAsk{
 		ID: approvalID(), Session: peer.id, Since: time.Now().UTC(),
-		Project: d.linkKey(d.projectScope(info)), Other: d.linkKey(plan.scope), OtherName: d.projectName(&protocol.SessionInfo{Project: plan.dir}),
+		Project: d.linkKey(d.projectScope(info)), Other: d.linkKey(plan.scope), OtherName: project,
 		Start: &heldStart{Args: plan.in, Launch: plan.launch},
 	}
 	d.links.asking.Lock()
@@ -937,28 +942,38 @@ func (d *Daemon) passStart(ctx context.Context, ask linkAsk) {
 	}
 	about, text := "", "The user allowed you to start an agent in project "+ask.OtherName+", but Mako ended as it was starting. See with list_agents whether it was, and ask again if not."
 	if !ask.Start.Begun {
-		first := false
-		_, err := d.links.update(ask.ID, func(a *linkAsk) bool {
-			if first = !a.Start.Begun; first {
-				begun := *a.Start
-				begun.Begun = true
-				a.Start = &begun
-			}
-			return true
-		})
-		if !first && err == nil {
-			return // its session was deleted, or it is being started
+		// Waited for first: what the daemon ends amid is tried by the next.
+		err := d.awaitStart(ctx, ask)
+		if ctx.Err() != nil && ask.Start.Args.Node != "" {
+			return
 		}
 		var started agentSummary
 		if err == nil {
-			started, err = d.startHeld(ctx, ask)
+			first := false
+			_, err = d.links.update(ask.ID, func(a *linkAsk) bool {
+				if first = !a.Start.Begun; first {
+					begun := *a.Start
+					begun.Begun = true
+					a.Start = &begun
+				}
+				return true
+			})
+			if !first && err == nil {
+				return // its session was deleted, or it is being started
+			}
+			if err == nil {
+				started, err = d.startHeld(ctx, ask)
+			}
+			if err != nil && ctx.Err() != nil {
+				return // the next daemon tells of it: it may have started
+			}
 		}
-		if err != nil && ctx.Err() != nil {
-			return // the next daemon tells of it: it may have started
-		}
-		if err != nil {
+		switch {
+		case errors.Is(err, errStartUnheard):
+			text = fmt.Sprintf("The user allowed you to start an agent in project %s, but %v. See with list_agents whether it was started, and ask again if not.", ask.OtherName, err)
+		case err != nil:
 			text = fmt.Sprintf("The user allowed you to start an agent in project %s, but it was not started: %v", ask.OtherName, err)
-		} else {
+		default:
 			about, text = started.ID, fmt.Sprintf("The user allowed you to start this agent in project %s. It is session %s, and works on its task. %s", ask.OtherName, started.ID, started.Hint)
 		}
 	}
@@ -987,6 +1002,9 @@ func (d *Daemon) mayStill(ask linkAsk) error {
 func (d *Daemon) startHeld(ctx context.Context, ask linkAsk) (agentSummary, error) {
 	if err := d.mayStill(ask); err != nil {
 		return agentSummary{}, err
+	}
+	if ask.Start.Args.Node != "" {
+		return d.startElsewhere(ctx, ask.Session, ask.Project, ask.Removed, spawnPlan{in: ask.Start.Args, scope: ask.Other, launch: ask.Start.Launch})
 	}
 	info, _ := d.storeSessions().Info(ask.Session, nil)
 	plan, err := d.planSpawn(info, ask.Start.Args)
@@ -1119,7 +1137,11 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 	own := d.linkKey(self)
 	// Once for all of them: each look goes over every node's sessions.
 	st, grants := d.workspace.get(false).GetState(), d.links.get().Grants
-	byKey := map[string]*otherProject{}
+	byKey, allowed := map[string]*otherProject{}, map[string]bool{}
+	starting := map[string]bool{} // the nodes that start agents for other projects
+	for _, n := range d.nodes() {
+		starting[n.GetId()] = n.GetRevision() >= protocol.RevisionRemoteProjectStarts
+	}
 	for _, info := range slices.Concat(d.listSessions(), d.meshAgents()) {
 		key := d.linkKeyOf(info)
 		if key == own || !d.takesOthersMessages(info) {
@@ -1128,12 +1150,12 @@ func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
 		p := byKey[key]
 		if p == nil {
 			p = &otherProject{Name: d.projectNameOf(info), Allowed: true}
-			// On this node, where an agent is started: in a folder there is
-			// here. This node's agents come first, so one look will do.
-			p.Starts = d.mayStart(peer.id, own, key) && (!d.elsewhere(info) || len(d.projectFoldersForScope(key)) > 0)
-			byKey[key] = p
+			byKey[key], allowed[key] = p, d.mayStart(peer.id, own, key)
+			// This node's agents come first, so one look for a folder here will do.
+			p.Starts = allowed[key] && (!d.elsewhere(info) || len(d.projectFoldersForScope(key)) > 0)
 		}
-		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info))
+		p.Starts = p.Starts || allowed[key] && starting[info.GetNodeId()]
+		p.Allowed = p.Allowed && (linkedBy(st, grants, peer.id, own, info.GetId(), key) || !d.elsewhere(info) && d.reachable(self, peer.id, info) || d.isLeadOf(peer.id, info.GetId()) || d.isLeadOf(info.GetId(), peer.id))
 		agent := otherAgent{ID: info.GetId(), Agent: info.GetAgent(), Name: d.nameToOthers(info), Messaging: true}
 		if d.elsewhere(info) {
 			agent.Node = d.nodeName(info.GetNodeId())

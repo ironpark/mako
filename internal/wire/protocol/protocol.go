@@ -259,6 +259,8 @@ const (
 	TypeWatchActionPrompts            Type = "watch_action_prompts"
 	TypeActionPromptEvent             Type = "action_prompt_event"
 	TypeAnswerActionPrompt            Type = "answer_action_prompt"
+	TypeRelayPlanStart                Type = "relay_plan_start"
+	TypePlannedStart                  Type = "planned_start"
 	TypeAnswerActionPromptResult      Type = "answer_action_prompt_result"
 )
 

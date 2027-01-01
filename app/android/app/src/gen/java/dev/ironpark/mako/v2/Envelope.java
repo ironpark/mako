@@ -276,6 +276,8 @@ public  final class Envelope extends
     PREVIEW_INSTRUCTIONS(313),
     INSTRUCTION_PREVIEW(314),
     PAUSE_OUTPUT(315),
+    RELAY_PLAN_START(316),
+    PLANNED_START(317),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -541,6 +543,8 @@ public  final class Envelope extends
         case 313: return PREVIEW_INSTRUCTIONS;
         case 314: return INSTRUCTION_PREVIEW;
         case 315: return PAUSE_OUTPUT;
+        case 316: return RELAY_PLAN_START;
+        case 317: return PLANNED_START;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -14234,6 +14238,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int RELAY_PLAN_START_FIELD_NUMBER = 316;
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRelayPlanStart() {
+    return bodyCase_ == 316;
+  }
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RelayPlanStart getRelayPlanStart() {
+    if (bodyCase_ == 316) {
+       return (dev.ironpark.mako.v2.RelayPlanStart) body_;
+    }
+    return dev.ironpark.mako.v2.RelayPlanStart.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   */
+  private void setRelayPlanStart(dev.ironpark.mako.v2.RelayPlanStart value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 316;
+  }
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   */
+  private void mergeRelayPlanStart(dev.ironpark.mako.v2.RelayPlanStart value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 316 &&
+        body_ != dev.ironpark.mako.v2.RelayPlanStart.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RelayPlanStart.newBuilder((dev.ironpark.mako.v2.RelayPlanStart) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 316;
+  }
+  /**
+   * <pre>
+   * What an agent would be started as on another node (revision 117).
+   * </pre>
+   *
+   * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+   */
+  private void clearRelayPlanStart() {
+    if (bodyCase_ == 316) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PLANNED_START_FIELD_NUMBER = 317;
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPlannedStart() {
+    return bodyCase_ == 317;
+  }
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PlannedStart getPlannedStart() {
+    if (bodyCase_ == 317) {
+       return (dev.ironpark.mako.v2.PlannedStart) body_;
+    }
+    return dev.ironpark.mako.v2.PlannedStart.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   */
+  private void setPlannedStart(dev.ironpark.mako.v2.PlannedStart value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 317;
+  }
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   */
+  private void mergePlannedStart(dev.ironpark.mako.v2.PlannedStart value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 317 &&
+        body_ != dev.ironpark.mako.v2.PlannedStart.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.PlannedStart.newBuilder((dev.ironpark.mako.v2.PlannedStart) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 317;
+  }
+  /**
+   * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+   */
+  private void clearPlannedStart() {
+    if (bodyCase_ == 317) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -27735,6 +27859,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRelayPlanStart() {
+      return instance.hasRelayPlanStart();
+    }
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RelayPlanStart getRelayPlanStart() {
+      return instance.getRelayPlanStart();
+    }
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    public Builder setRelayPlanStart(dev.ironpark.mako.v2.RelayPlanStart value) {
+      copyOnWrite();
+      instance.setRelayPlanStart(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    public Builder setRelayPlanStart(
+        dev.ironpark.mako.v2.RelayPlanStart.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRelayPlanStart(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    public Builder mergeRelayPlanStart(dev.ironpark.mako.v2.RelayPlanStart value) {
+      copyOnWrite();
+      instance.mergeRelayPlanStart(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * What an agent would be started as on another node (revision 117).
+     * </pre>
+     *
+     * <code>.mako.v2.RelayPlanStart relay_plan_start = 316 [json_name = "relayPlanStart"];</code>
+     */
+    public Builder clearRelayPlanStart() {
+      copyOnWrite();
+      instance.clearRelayPlanStart();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPlannedStart() {
+      return instance.hasPlannedStart();
+    }
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PlannedStart getPlannedStart() {
+      return instance.getPlannedStart();
+    }
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    public Builder setPlannedStart(dev.ironpark.mako.v2.PlannedStart value) {
+      copyOnWrite();
+      instance.setPlannedStart(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    public Builder setPlannedStart(
+        dev.ironpark.mako.v2.PlannedStart.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPlannedStart(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    public Builder mergePlannedStart(dev.ironpark.mako.v2.PlannedStart value) {
+      copyOnWrite();
+      instance.mergePlannedStart(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PlannedStart planned_start = 317 [json_name = "plannedStart"];</code>
+     */
+    public Builder clearPlannedStart() {
+      copyOnWrite();
+      instance.clearPlannedStart();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -28005,9 +28249,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.PreviewInstructions.class,
             dev.ironpark.mako.v2.InstructionPreview.class,
             dev.ironpark.mako.v2.PauseOutput.class,
+            dev.ironpark.mako.v2.RelayPlanStart.class,
+            dev.ironpark.mako.v2.PlannedStart.class,
           };
           java.lang.String info =
-              "\u0000\u00fc\u0001\u0000\u0001\u013b\u00fc\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00fe\u0001\u0000\u0001\u013d\u00fe\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -28042,7 +28288,7 @@ public  final class Envelope extends
               "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
               "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000\u0132<\u0000" +
               "\u0133<\u0000\u0134<\u0000\u0135<\u0000\u0136<\u0000\u0137<\u0000\u0138<\u0000\u0139" +
-              "<\u0000\u013a<\u0000\u013b<\u0000";
+              "<\u0000\u013a<\u0000\u013b<\u0000\u013c<\u0000\u013d<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
