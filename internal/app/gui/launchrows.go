@@ -332,7 +332,7 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 
 // launchReveal scrolls the list to a new session's row as it is opened.
 type launchReveal struct {
-	foot float64 // what covers the foot of the list
+	foot listFoot // kept under the row
 	list *widget.ScrollController
 }
 
@@ -347,13 +347,14 @@ func (v *launchReveal) row(w ggui.Widget, l *launchState, on bool) ggui.Widget {
 		if !on || l == nil || l.revealed {
 			return
 		}
+		foot := v.foot.now()
 		view, ok := dst.ClipBounds()
-		if !ok || view.Size.H < r.Size.H+v.foot {
+		if !ok || view.Size.H < r.Size.H+foot {
 			return // no room to show it in yet
 		}
 		l.revealed = true
 		above := r.Origin.Y - view.Origin.Y
-		below := r.Origin.Y + r.Size.H + v.foot - (view.Origin.Y + view.Size.H)
+		below := r.Origin.Y + r.Size.H + foot - (view.Origin.Y + view.Size.H)
 		switch {
 		case above < 0:
 			v.list.JumpTo(v.list.Offset() + above)
