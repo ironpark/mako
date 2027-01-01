@@ -271,6 +271,7 @@
     <string name="deny_reason_hint">Dile al agente qué hacer en su lugar</string>
     <string name="project_message_title">¿Permitir que este agente escriba al proyecto %1$s?</string>
     <string name="project_message_to">Para %1$s</string>
+    <string name="project_message_to_on">Para %1$s en %2$s</string>
     <string name="project_message_note">Los agentes de allí pueden responderle. No puede leerlos, observarlos ni detenerlos. «Siempre» permite que todos los agentes de los dos proyectos se escriban, en todos tus ordenadores.</string>
     <string name="allow_session">Esta sesión</string>
     <string name="always_allow">Permitir siempre %1$s</string>
