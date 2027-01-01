@@ -22,19 +22,46 @@ func (d *Daemon) hello() *protocol.Hello {
 	}
 }
 
-// peerStream opens a hailed stream for node over IVNP, which holds the
-// other end to its identity there: to the node, or, when it does not let
-// this one in, to the peer this daemon reaches it through, which passes
-// on a request addressed to the node. A daemon serves one addressed to
-// itself as one addressed to none, so the request goes unchanged either
-// way. A node that lets this one in nowhere along a chain cannot be asked
-// anything.
+// laneForType maps a Mako protocol message type to its p2p traffic lane so
+// heavy terminal, tunnel, forwarding, device, and file transfers stay isolated
+// on LaneBulk and never head-of-line block interactive RPCs and watches on
+// LaneControl.
+func laneForType(typ protocol.Type) p2p.Lane {
+	switch typ {
+	case protocol.TypeAttach,
+		protocol.TypeTunnel,
+		protocol.TypeForwardDial,
+		protocol.TypeRemoteForwardListen,
+		protocol.TypeRemoteForwardAccept,
+		protocol.TypeForwardSSHAgent,
+		protocol.TypeDeviceConn,
+		protocol.TypeDeviceListen,
+		protocol.TypeDeviceAccept,
+		protocol.TypeReadFile,
+		protocol.TypeWriteFile,
+		protocol.TypeStageFile:
+		return p2p.LaneBulk
+	default:
+		return p2p.LaneControl
+	}
+}
+
+// peerStream opens a hailed stream for node over IVNP on LaneControl.
 func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transport.Stream, error) {
-	stream, _, err := d.peerStreamHop(ctx, node)
+	stream, _, err := d.peerStreamHopLane(ctx, node, p2p.LaneControl)
+	return stream, err
+}
+
+func (d *Daemon) peerStreamLane(ctx context.Context, node *protocol.Node, lane p2p.Lane) (*transport.Stream, error) {
+	stream, _, err := d.peerStreamHopLane(ctx, node, lane)
 	return stream, err
 }
 
 func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*transport.Stream, *protocol.Node, error) {
+	return d.peerStreamHopLane(ctx, node, p2p.LaneControl)
+}
+
+func (d *Daemon) peerStreamHopLane(ctx context.Context, node *protocol.Node, lane p2p.Lane) (*transport.Stream, *protocol.Node, error) {
 	if isFromPeer(ctx) && config.IsSSHNodeID(node.GetId()) {
 		return nil, nil, errPeerSSHHostDenied
 	}
@@ -53,7 +80,7 @@ func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*trans
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
-	s, err := d.p2p.OpenNode(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs())
+	s, err := d.p2p.OpenNodeLane(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs(), lane)
 	if errors.Is(err, p2p.ErrNotTrusted) {
 		if to != node {
 			return nil, nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
@@ -137,7 +164,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		}
 	}
 	openCtx, openCancel := context.WithTimeout(ctx, 15*time.Second)
-	peer, err := d.peerStream(openCtx, node)
+	peer, err := d.peerStreamLane(openCtx, node, laneForType(typ))
 	if err != nil {
 		openCancel()
 		return err

@@ -35,16 +35,20 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
+	"github.com/ironpark/mako/internal/wire/mux"
 )
 
 const (
-	// portMako carries Mako protocol request streams (/mako/3).
+	// portMako carries legacy per-request Mako protocol streams (/mako/3).
 	portMako = 4243
 	// portControl carries the persistent framed control stream (trust, access, keepalive).
 	portControl = 4244
 	// portState carries dedicated NodeState push streams so large snapshots cannot
 	// disrupt or disconnect the persistent portControl session.
 	portState = 4245
+	// portMakoMux carries persistent multiplexed Mako protocol lanes (LaneControl
+	// and LaneBulk) for peers advertising intro.MuxStreams; see mux.go.
+	portMakoMux = 4246
 
 	// lanNetworkName and lanNetworkID identify Mako's local direct LAN network context.
 	lanNetworkName = "lan"
@@ -196,11 +200,13 @@ var (
 	defaultRouteEgressFunc = defaultRouteEgressSnapshot
 )
 
-// Stream is an authenticated bidirectional Mako protocol stream over IVNP.
+// Stream is an authenticated bidirectional Mako protocol stream over IVNP
+// (either a direct IVNP stream or a logical stream over a multiplexed lane).
 type Stream struct {
 	net.Conn
 	remote    PeerID
 	onClose   func()
+	onReset   atomic.Pointer[func()]
 	closeOnce sync.Once
 	reset     atomic.Bool // by this end, as when the peer's link went
 }
@@ -212,6 +218,14 @@ func (s *Stream) RemotePeer() PeerID { return s.remote }
 func (s *Stream) CloseWrite() error {
 	if cw, ok := s.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
+	}
+	return nil
+}
+
+// CloseRead stops reading from the stream when supported.
+func (s *Stream) CloseRead() error {
+	if cr, ok := s.Conn.(interface{ CloseRead() error }); ok {
+		return cr.CloseRead()
 	}
 	return nil
 }
@@ -230,15 +244,27 @@ func (s *Stream) Write(b []byte) (int, error) {
 }
 
 func (s *Stream) resetErr(err error) error {
+	if errors.Is(err, mux.ErrStreamReset) {
+		return ErrReset
+	}
 	if errors.Is(err, net.ErrClosed) && s.reset.Load() {
 		return ErrReset
 	}
 	return err
 }
 
+// setOnReset installs a hook invoked when Reset is called (e.g., to cascade
+// an abortive reset to a mux.Session hosted on this carrier stream).
+func (s *Stream) setOnReset(fn func()) {
+	s.onReset.Store(&fn)
+}
+
 // Reset abortively tears down the stream with FlagReset so the peer observes ErrReset.
 func (s *Stream) Reset() error {
 	s.reset.Store(true)
+	if fn := s.onReset.Swap(nil); fn != nil && *fn != nil {
+		(*fn)()
+	}
 	var err error
 	if r, ok := s.Conn.(interface{ Reset() error }); ok {
 		err = r.Reset()
@@ -369,6 +395,7 @@ type Host struct {
 	meshRouterInfo []byte
 
 	makoLn          net.Listener
+	muxLn           net.Listener
 	ctrlLn          net.Listener
 	stateLn         net.Listener
 	probeSrv        *probeServer
@@ -397,6 +424,13 @@ type Host struct {
 	inbound       map[PeerID]map[*Stream]struct{}
 	outbound      map[PeerID]map[*Stream]struct{} // streams this host opened
 	stateConns    map[PeerID]map[net.Conn]stateConnEntry
+
+	muxMu      sync.Mutex
+	muxClosed  bool
+	muxOut     map[muxLaneKey]*muxLane
+	muxDialing map[muxLaneKey]*muxDialAttempt
+	muxInCount map[PeerID]int
+	muxWG      sync.WaitGroup
 
 	stateSem          chan struct{}
 	untrustedStateSem chan struct{}
@@ -454,6 +488,9 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		inbound:           map[PeerID]map[*Stream]struct{}{},
 		outbound:          map[PeerID]map[*Stream]struct{}{},
 		stateConns:        map[PeerID]map[net.Conn]stateConnEntry{},
+		muxOut:            map[muxLaneKey]*muxLane{},
+		muxDialing:        map[muxLaneKey]*muxDialAttempt{},
+		muxInCount:        map[PeerID]int{},
 		stateSem:          make(chan struct{}, maxGlobalStateStreams),
 		untrustedStateSem: make(chan struct{}, maxUntrustedGlobalStateStreams),
 		ctx:               hostCtx,
@@ -463,7 +500,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		trust: newTrust(
 			NewKeys(cfg.Dir),
 			NewSSHKeys(cfg.SSHAuthorizedKeys),
-			intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, KeepsStates: true},
+			intro{Node: cfg.Node, Name: cfg.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, KeepsStates: true, MuxStreams: true},
 			cfg.Owner,
 			log,
 		),
@@ -546,6 +583,14 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 	cleanupOnErr = append(cleanupOnErr, func() { _ = makoLn.Close() })
 	h.makoLn = makoLn
 
+	muxLn, err := dest.ListenStream(ctx, ":"+strconv.Itoa(portMakoMux))
+	if err != nil {
+		cleanupAll()
+		return nil, fmt.Errorf("listen mako mux stream: %w", err)
+	}
+	cleanupOnErr = append(cleanupOnErr, func() { _ = muxLn.Close() })
+	h.muxLn = muxLn
+
 	ctrlLn, err := dest.ListenStream(ctx, ":"+strconv.Itoa(portControl))
 	if err != nil {
 		cleanupAll()
@@ -573,8 +618,9 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		}
 	}
 
-	h.acceptWG.Add(3)
+	h.acceptWG.Add(4)
 	go h.acceptMakoLoop()
+	go h.acceptMakoMuxLoop()
 	go h.acceptControlLoop()
 	go h.acceptStateLoop()
 	go h.watch()
@@ -695,6 +741,9 @@ func (h *Host) Close() error {
 		if h.makoLn != nil {
 			_ = h.makoLn.Close()
 		}
+		if h.muxLn != nil {
+			_ = h.muxLn.Close()
+		}
 		if h.ctrlLn != nil {
 			_ = h.ctrlLn.Close()
 		}
@@ -702,6 +751,7 @@ func (h *Host) Close() error {
 			_ = h.stateLn.Close()
 		}
 		h.acceptWG.Wait()
+		h.closeMuxLanes()
 
 		h.ctrlMu.Lock()
 		h.ctrlClosed = true
@@ -759,6 +809,7 @@ func (h *Host) Close() error {
 			}
 		}
 		h.sessionWG.Wait()
+		h.muxWG.Wait()
 		if c, ok := h.trust.owner.(io.Closer); ok {
 			if err := c.Close(); err != nil {
 				errs = append(errs, err)
@@ -974,6 +1025,11 @@ func (e *OpenError) Unwrap() error { return e.Err }
 // OpenNode is Open to the peer id as the node: a peer that does not go by
 // that node ID is asked nothing, and returns ErrNotNode.
 func (h *Host) OpenNode(ctx context.Context, node, id string, addrs []string) (*Stream, error) {
+	return h.OpenNodeLane(ctx, node, id, addrs, LaneControl)
+}
+
+// OpenNodeLane is OpenNode on the given traffic lane (LaneControl or LaneBulk).
+func (h *Host) OpenNodeLane(ctx context.Context, node, id string, addrs []string, lane Lane) (*Stream, error) {
 	p, stage, err := h.linkStaged(ctx, id, addrs)
 	if err != nil {
 		return nil, &OpenError{Stage: stage, Err: err}
@@ -981,27 +1037,42 @@ func (h *Host) OpenNode(ctx context.Context, node, id string, addrs []string) (*
 	if p.Node == "" || p.Node != node {
 		return nil, ErrNotNode
 	}
-	return h.openTo(ctx, p)
+	return h.openLaneTo(ctx, p, lane)
 }
 
-// Open opens a mako protocol stream to peer id, importing any local host:port
-// hints in addrs first if needed. A peer that does not let this host in
-// returns ErrNotTrusted, and one a stream could not be opened to an
+// Open opens a mako protocol stream to peer id on LaneControl, importing any
+// local host:port hints in addrs first if needed. A peer that does not let this
+// host in returns ErrNotTrusted, and one a stream could not be opened to an
 // OpenError. The stream is reset when the link to the peer goes: nothing
 // else ends a read from a peer that is no longer there.
 func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, error) {
+	return h.OpenLane(ctx, id, addrs, LaneControl)
+}
+
+// OpenLane opens a mako protocol stream to peer id on the given traffic lane.
+func (h *Host) OpenLane(ctx context.Context, id string, addrs []string, lane Lane) (*Stream, error) {
 	p, stage, err := h.linkStaged(ctx, id, addrs)
 	if err != nil {
 		return nil, &OpenError{Stage: stage, Err: err}
 	}
-	return h.openTo(ctx, p)
+	return h.openLaneTo(ctx, p, lane)
 }
 
-// openTo opens a mako protocol stream to the linked peer p.
-func (h *Host) openTo(ctx context.Context, p Peer) (*Stream, error) {
+// openLaneTo opens a mako protocol stream to the linked peer p, using a
+// persistent multiplexed lane when p advertises MuxStreams and falling back to
+// a direct portMako stream for older peers.
+func (h *Host) openLaneTo(ctx context.Context, p Peer, lane Lane) (*Stream, error) {
 	if !p.TrustedBy {
 		return nil, ErrNotTrusted
 	}
+	if p.MuxStreams {
+		return h.openMuxStream(ctx, p, lane)
+	}
+	return h.openDirectTo(ctx, p)
+}
+
+// openDirectTo opens a dedicated per-request IVNP stream on portMako.
+func (h *Host) openDirectTo(ctx context.Context, p Peer) (*Stream, error) {
 	conn, err := h.dialPeerStream(ctx, p.ID, portMako)
 	if err != nil {
 		return nil, &OpenError{Stage: StageStream, Err: err}

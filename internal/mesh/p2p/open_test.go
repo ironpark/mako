@@ -139,6 +139,18 @@ func TestOpenSaysHowFarItGot(t *testing.T) {
 		t.Fatalf("laptop to server: %v", err)
 	}
 
+	// Drop any cached mux carrier from roundTrip so the next OpenNode must dial
+	// a fresh stream over the live link.
+	laptop.muxMu.Lock()
+	for k, l := range laptop.muxOut {
+		if k.peer == server.ID() {
+			delete(laptop.muxOut, k)
+			_ = l.sess.Close()
+			_ = l.carrier.Close()
+		}
+	}
+	laptop.muxMu.Unlock()
+
 	// The link stands, and carries no stream.
 	refused := errors.New("no stream today")
 	laptop.dialLegsFunc = func(context.Context, PeerID, []ivnp.DialLeg, string) (net.Conn, error) { return nil, refused }

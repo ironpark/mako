@@ -63,6 +63,9 @@ type intro struct {
 	// KeepsStates says it reads one state after another on a stream, and takes
 	// each as said again until the next; see statekeep.go.
 	KeepsStates bool `json:"keeps_states,omitempty"`
+	// MuxStreams says the host accepts persistent multiplexed lanes on
+	// portMakoMux (LaneControl and LaneBulk); see mux.go.
+	MuxStreams bool `json:"mux_streams,omitempty"`
 }
 
 // verdict is whether a host lets the other in, stamped with the sender's
@@ -110,6 +113,8 @@ type Peer struct {
 	TrustedBy bool
 	// KeepsStates says the peer's build takes states as intro.KeepsStates has it.
 	KeepsStates bool
+	// MuxStreams says the peer's build accepts multiplexed lanes on portMakoMux.
+	MuxStreams bool
 }
 
 // Record is the ID the peer is shown by: its node ID or, while another peer
@@ -753,7 +758,8 @@ func (t *trust) exchange(p PeerID, sess *ctrlSession, st *trustState) {
 
 	t.applyExchange(p, sess, st, gen, resp.reply.Verdict.Gen, certExpires, Peer{
 		ID: p, Node: resp.reply.Intro.Node, Name: resp.reply.Intro.Name,
-		OS: resp.reply.Intro.OS, Arch: resp.reply.Intro.Arch, KeepsStates: resp.reply.Intro.KeepsStates,
+		OS: resp.reply.Intro.OS, Arch: resp.reply.Intro.Arch,
+		KeepsStates: resp.reply.Intro.KeepsStates, MuxStreams: resp.reply.Intro.MuxStreams,
 		Key: sess.remoteKey, Owner: owner, Addr: sess.peerAddr(),
 		Trusts: trusts, TrustedBy: resp.reply.Verdict.Trusts,
 	})
@@ -849,7 +855,8 @@ func (t *trust) handleTrustFinal(sess *ctrlSession, msg trustFinalMsg) {
 	}
 	t.applyExchange(p, sess, pending.st, pending.localGen, msg.Verdict.Gen, pending.certExpires, Peer{
 		ID: p, Node: pending.theirs.Node, Name: pending.theirs.Name,
-		OS: pending.theirs.OS, Arch: pending.theirs.Arch, KeepsStates: pending.theirs.KeepsStates,
+		OS: pending.theirs.OS, Arch: pending.theirs.Arch,
+		KeepsStates: pending.theirs.KeepsStates, MuxStreams: pending.theirs.MuxStreams,
 		Key: sess.remoteKey, Owner: pending.owner, Addr: sess.peerAddr(),
 		Trusts: pending.trusts, TrustedBy: msg.Verdict.Trusts,
 	})

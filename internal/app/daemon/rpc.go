@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/meshreach"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -308,7 +309,7 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 	ctx, cancel := meshreach.Bound(ctx, forwardWithin)
 	defer cancel()
 	var zero R
-	stream, to, err := d.streamForHop(ctx, req)
+	stream, to, err := d.streamForHopLane(ctx, req, laneForType(typ))
 	if err != nil {
 		return zero, err
 	}
@@ -341,7 +342,7 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 // connection. ctx bounds the wait for the reply.
 func open[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, req routed) (R, *transport.Stream, error) {
 	var zero R
-	stream, err := d.streamFor(ctx, req)
+	stream, err := d.streamForLane(ctx, req, laneForType(typ))
 	if err != nil {
 		return zero, nil, err
 	}
@@ -424,18 +425,26 @@ func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
 	return reply
 }
 
-// streamFor opens a stream to a peer for the node req is addressed to.
+// streamFor opens a stream to a peer for the node req is addressed to on LaneControl.
 func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, error) {
-	stream, _, err := d.streamForHop(ctx, req)
+	return d.streamForLane(ctx, req, p2p.LaneControl)
+}
+
+func (d *Daemon) streamForLane(ctx context.Context, req routed, lane p2p.Lane) (*transport.Stream, error) {
+	stream, _, err := d.streamForHopLane(ctx, req, lane)
 	return stream, err
 }
 
 func (d *Daemon) streamForHop(ctx context.Context, req routed) (*transport.Stream, *protocol.Node, error) {
+	return d.streamForHopLane(ctx, req, p2p.LaneControl)
+}
+
+func (d *Daemon) streamForHopLane(ctx context.Context, req routed, lane p2p.Lane) (*transport.Stream, *protocol.Node, error) {
 	node, err := d.nodeFor(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
-	return d.peerStreamHop(ctx, node)
+	return d.peerStreamHopLane(ctx, node, lane)
 }
 
 func (d *Daemon) nodeFor(ctx context.Context, req routed) (*protocol.Node, error) {

@@ -475,12 +475,41 @@ func (d *Daemon) node(nodeID string) (*protocol.Node, error) {
 	return nil, fmt.Errorf("unknown node %q", nodeID)
 }
 
+func laneForType(typ protocol.Type) p2p.Lane {
+	switch typ {
+	case protocol.TypeAttach,
+		protocol.TypeTunnel,
+		protocol.TypeForwardDial,
+		protocol.TypeRemoteForwardListen,
+		protocol.TypeRemoteForwardAccept,
+		protocol.TypeForwardSSHAgent,
+		protocol.TypeDeviceConn,
+		protocol.TypeDeviceListen,
+		protocol.TypeDeviceAccept,
+		protocol.TypeReadFile,
+		protocol.TypeWriteFile,
+		protocol.TypeStageFile:
+		return p2p.LaneBulk
+	default:
+		return p2p.LaneControl
+	}
+}
+
 func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transport.Stream, error) {
-	stream, _, err := d.peerStreamHop(ctx, node)
+	stream, _, err := d.peerStreamHopLane(ctx, node, p2p.LaneControl)
+	return stream, err
+}
+
+func (d *Daemon) peerStreamLane(ctx context.Context, node *protocol.Node, lane p2p.Lane) (*transport.Stream, error) {
+	stream, _, err := d.peerStreamHopLane(ctx, node, lane)
 	return stream, err
 }
 
 func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*transport.Stream, *protocol.Node, error) {
+	return d.peerStreamHopLane(ctx, node, p2p.LaneControl)
+}
+
+func (d *Daemon) peerStreamHopLane(ctx context.Context, node *protocol.Node, lane p2p.Lane) (*transport.Stream, *protocol.Node, error) {
 	hops := hopsOf(ctx)
 	if hops >= maxHops {
 		return nil, nil, fmt.Errorf("%s is more than %d nodes away", node.GetName(), maxHops)
@@ -492,7 +521,7 @@ func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*trans
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
-	s, err := d.p2p.OpenNode(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs())
+	s, err := d.p2p.OpenNodeLane(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs(), lane)
 	if errors.Is(err, p2p.ErrNotTrusted) {
 		if to != node {
 			return nil, nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
@@ -545,7 +574,7 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 	if err != nil {
 		return err
 	}
-	peer, to, err := d.peerStreamHop(ctx, node)
+	peer, to, err := d.peerStreamHopLane(ctx, node, laneForType(env.Type()))
 	if err != nil {
 		return err
 	}
@@ -646,7 +675,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return err
 	}
 	openCtx, openCancel := context.WithTimeout(ctx, relayOpenWithin)
-	peer, err := d.peerStream(openCtx, node)
+	peer, err := d.peerStreamLane(openCtx, node, laneForType(typ))
 	if err != nil {
 		openCancel()
 		return err
