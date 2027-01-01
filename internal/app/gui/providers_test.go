@@ -190,23 +190,28 @@ func TestProviderKeyHintIsWhole(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	meta := providerMeta{ID: decision.ProviderOpenRouter, Name: "OpenRouter", Host: "openrouter.ai", EnvHint: "OPENROUTER_API_KEY"}
-	hint := meta.Host + " · " + meta.EnvHint
-	at := func(width float64) (rect ggui.Rect) {
-		p := ggui.ProbeBuilder(func() ggui.Widget { return providerKeyRow(m, meta, nil) }, ggui.Sz(width, 300))
-		defer p.Close()
-		p.OnInspect(func(f *inspect.Frame) {
+	at := func(width float64, p *protocol.ProviderInfo) (rect ggui.Rect) {
+		probe := ggui.ProbeBuilder(func() ggui.Widget { return providerKeyRow(m, meta, p) }, ggui.Sz(width, 600))
+		defer probe.Close()
+		probe.OnInspect(func(f *inspect.Frame) {
 			f.DescribeAll()
 			for _, n := range f.Nodes {
-				if n.Name == "Text" && n.Label == hint {
+				if n.Name == "Text" && strings.HasPrefix(n.Label, meta.Host) {
 					rect = n.Rect
 				}
 			}
 		})
-		p.Frame()
+		probe.Frame()
 		return rect
 	}
-	wide, narrow := at(1200), at(555)
-	if wide.Size.H == 0 || narrow.Size.H < 1.5*wide.Size.H {
-		t.Fatalf("the hint is %v at 555px, and %v where it has room", narrow, wide)
+	line, narrow := at(1200, nil), at(555, nil)
+	if line.Size.H == 0 || narrow.Size.H < 1.5*line.Size.H {
+		t.Fatalf("the hint is %v at 555px, and %v where it has room", narrow, line)
+	}
+	// A key saved leaves it less room, beside Clear, and a model of any
+	// length does not stretch the row.
+	long := &protocol.ProviderInfo{Set: true, DefaultModel: strings.Repeat("vendor/some-model-", 40)}
+	if got := at(555, long); got.Size.H < 1.5*line.Size.H || got.Size.H > (providerHintLines+0.5)*line.Size.H {
+		t.Fatalf("with a long model the hint is %v, a line of it %v", got, line)
 	}
 }

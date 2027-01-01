@@ -681,6 +681,10 @@ func providerKeysCard(m *model, info *protocol.Providers) ggui.Widget {
 	).Gap(sectionGap).Stretch()
 }
 
+// providerHintLines is the most lines a provider's host, variable and model
+// take under its name.
+const providerHintLines = 4
+
 func providerKeyRow(m *model, meta providerMeta, p *protocol.ProviderInfo) ggui.Widget {
 	draft := ggui.State("")
 	set := p.GetSet()
@@ -746,9 +750,10 @@ func providerKeyRow(m *model, meta providerMeta, p *protocol.ProviderInfo) ggui.
 				widget.Text(meta.Name).Size(13.5).Weight(ggui.WeightMedium),
 				pill(badgeText, badgeColor),
 			).Gap(8).Align(widget.AlignCenter),
-			// Whole, on more lines where the key's field leaves it little room:
-			// the variable's name is there to be copied.
-			muted(widget.Text(hint).Size(11.5).Font(ggui.DefaultMonoFont())),
+			// On more lines where the key's field leaves it little room: the
+			// variable's name is there to be copied. A long model's name after
+			// it is cut.
+			muted(widget.Text(hint).Size(11.5).Font(ggui.DefaultMonoFont()).Selectable().MaxLines(providerHintLines)),
 		).Gap(3).Stretch(),
 		control: widget.Row(controls...).Gap(8).Align(widget.AlignCenter),
 	})).Pad(14, 16)
