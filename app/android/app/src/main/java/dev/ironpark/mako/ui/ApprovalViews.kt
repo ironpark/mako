@@ -281,14 +281,17 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
 /** What an agent would start in another project: where, on what, and with which task. */
 internal data class HeldStart(val folder: String, val agent: String, val name: String, val worktree: String?, val yolo: Boolean, val sandbox: String, val task: String)
 
+/** The string at key, empty when there is none: optString says "null" for a null. */
+private fun JSONObject.text(key: String): String = opt(key) as? String ?: ""
+
 /** The start an approval holds, null when it does not say what would run, where and for what. */
 internal fun Approval.heldStart(): HeldStart? = runCatching {
     val o = JSONObject(input)
-    for (key in listOf("folder", "agent", "task")) if ((o.opt(key) as? String).isNullOrEmpty()) return null
+    for (key in listOf("folder", "agent", "task")) if (o.text(key).isEmpty()) return null
     HeldStart(
-        o.getString("folder"), listOf("agent", "profile", "model", "effort").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
-        o.optString("name"), listOf("branch", "base").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
-        o.optBoolean("yolo"), o.optString("sandbox").takeIf { it != "off" }.orEmpty(), o.getString("task"),
+        o.getString("folder"), listOf("agent", "profile", "model", "effort").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
+        o.text("name"), listOf("branch", "base").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
+        o.optBoolean("yolo"), o.text("sandbox").takeIf { it != "off" }.orEmpty(), o.getString("task"),
     )
 }.getOrNull()
 
@@ -320,15 +323,9 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
             why, { why = it }, stringResource(R.string.deny_reason_hint), Modifier.padding(top = 8.dp), ground = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
         if (start != null) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (o in a.optionsList) {
-                val label = when (o.id) {
-                    "once" -> continue // below, beside Deny
-                    "session" -> R.string.allow_session
-                    "always" -> R.string.always
-                    else -> continue // one this app does not know is not offered as another
-                }
-                MakoButton(stringResource(label), { onAnswer("allow", o.id, "") }, Modifier.weight(1f), weight = Weight.Tonal)
-            }
+            // Not by the approval's options, which are left out: an app that does not know this card would offer them.
+            MakoButton(stringResource(R.string.allow_session), { onAnswer("allow", "session", "") }, Modifier.weight(1f), weight = Weight.Tonal)
+            MakoButton(stringResource(R.string.always), { onAnswer("allow", "always", "") }, Modifier.weight(1f), weight = Weight.Tonal)
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MakoButton(stringResource(R.string.deny), { onAnswer("deny", "", why.trim()) }, weight = Weight.Tonal)

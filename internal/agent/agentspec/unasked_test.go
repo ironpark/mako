@@ -53,6 +53,9 @@ func TestRunsUnasked(t *testing.T) {
 		{agent: "codex", args: []string{"-a", "never"}, want: true},
 		{agent: "codex", args: []string{"-c", `approval_policy="never"`}, want: true},
 		{agent: "codex", args: []string{"-c", `approval_policy="never"`, "-a", "untrusted"}},
+		{agent: "codex", args: []string{"-anever"}, want: true},
+		{agent: "codex", args: []string{"exec", "-a", "never"}, want: true},
+		{agent: "codex", args: []string{"--worktree", "-s", "danger-full-access"}, want: true},
 		{agent: "codex", args: []string{"-s", "danger-full-access"}, want: true},
 		{agent: "codex", args: []string{"-c", `sandbox_mode="danger-full-access"`}, want: true},
 	} {
@@ -62,6 +65,9 @@ func TestRunsUnasked(t *testing.T) {
 		l, err := ResolveWith(c.agent, "", nil, env, ResolveOptions{WorkDir: c.dir}, agents)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if c.perm == "" && l.RunsUnasked("mine") != c.want {
+			t.Errorf("%s %q, called another name: %v", c.agent, c.args, !c.want)
 		}
 		if got := l.RunsUnasked(c.agent); got != c.want {
 			t.Errorf("%s %q, permission %q, in %q: %v (runs %q)", c.agent, c.args, c.perm, c.dir, got, l.Command)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -318,6 +320,9 @@ func TestAStartIsNotAllowedUnread(t *testing.T) {
 	d, a, _, b := linkedDaemon(t)
 	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
 	card := a.Info().GetApproval().GetId()
+	if options := a.Info().GetApproval().GetOptions(); len(options) > 0 {
+		t.Errorf("such a front-end would offer %v", options)
+	}
 	if err := d.answerApproval(t.Context(), a, &protocol.AnswerApproval{SessionId: a.ID(), ApprovalId: card, Decision: protocol.DecisionAllow}, true); err == nil {
 		t.Error("allowed by no option")
 	}
@@ -365,8 +370,16 @@ func TestAStartIsCheckedAsItLaunches(t *testing.T) {
 		agent.Command = append(slices.Clone(agent.Command), "--dangerous")
 		c.Agents["claude"] = agent
 	})
+	plan.still = func() error { return nil }
 	if _, err := d.startSpawn(t.Context(), a.ID(), plan); !errors.Is(err, errStartChanged) {
 		t.Errorf("started what was not allowed: %v", err)
+	}
+	if err := d.planLaunch(t.Context(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	plan.still = func() error { return errStartTakenBack }
+	if _, err := d.startSpawn(t.Context(), a.ID(), plan); !errors.Is(err, errStartTakenBack) {
+		t.Errorf("started what was taken back: %v", err)
 	}
 	if n := len(childrenOf(d, a)); n > 0 {
 		t.Errorf("%d are left", n)
@@ -407,6 +420,11 @@ func TestAnAllowedStartWaitsForItsSession(t *testing.T) {
 	}
 	d.sessions.add(a2)
 	d.showLinkAsks(a2)
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a2)); n > 0 {
+		t.Fatalf("%d started as the card came back", n)
+	}
+	d.passAllowed()
 	d.links.work.Wait()
 	if n := len(childrenOf(d, a2)); n != 1 || len(d.links.get().Asks) > 0 {
 		t.Errorf("%d started once it runs, and %+v is left", n, d.links.get().Asks)
@@ -464,5 +482,79 @@ func TestAPathNamesTheFolderToStartIn(t *testing.T) {
 	}
 	if _, err := d.planSpawn(a.Info(), spawnAgentArgs{Worktree: true, Base: strings.Repeat("b", maxRefName+1)}); err == nil {
 		t.Error("a base of any length is taken")
+	}
+}
+
+// A new worktree has the settings of what it is made from, not of the folder
+// as it is: an agent that would not ask by them is not started unsaid.
+func TestAStartInAWorktreeGoesByItsSettings(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	there := b.Info().GetProject()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", there, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "first")
+	git("checkout", "-q", "-b", "loose")
+	if err := os.MkdirAll(filepath.Join(there, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(there, ".claude", "settings.json"), []byte(`{"permissions":{"defaultMode":"bypassPermissions"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".claude")
+	git("commit", "-q", "-m", "ask nothing")
+	git("checkout", "-q", "main")
+	for base, want := range map[string]int{"loose": 0, "main": 1} {
+		startIn(t, d, a, spawnAgentArgs{Folder: there, Worktree: true, Branch: "from-" + base, Base: base, Prompt: "work"})
+		var in startCardInput
+		if err := json.Unmarshal([]byte(a.Info().GetApproval().GetInput()), &in); err != nil || in.Yolo {
+			t.Fatalf("the card says %+v, %v", in, err)
+		}
+		answerCard(t, d, a, protocol.DecisionAllow, linkAllowOnce, "")
+		children := childrenOf(d, a)
+		if len(children) != want {
+			_, notes := inbox(d, a)
+			t.Errorf("from %s, %d started, told %q", base, len(children), notes)
+		}
+		for _, child := range children {
+			_ = d.closeSession(child.GetId())
+		}
+	}
+}
+
+// What was allowed is done once, however often it is gone on with.
+func TestWhatIsAllowedIsDoneOnce(t *testing.T) {
+	d, a, a2, b := linkedDaemon(t)
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	start, err := d.settleLinkAsk(a, a.Info().GetApproval().GetId(), true, linkAllowOnce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTo(t, d, a2, b, "one")
+	writeTo(t, d, a2, b, "two")
+	messages, err := d.settleLinkAsk(a2, a2.Info().GetApproval().GetId(), true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		d.passHeld(start)
+		d.passHeld(messages)
+		d.resumeLinks()
+	}
+	d.links.work.Wait()
+	d.passHeld(start)
+	d.passHeld(messages)
+	d.links.work.Wait()
+	_, notes := inbox(d, a)
+	if n := len(childrenOf(d, a)); n != 1 || len(notes) != 1 || !strings.Contains(notes[0], "allowed you to start this agent") {
+		t.Errorf("%d started, told %q", n, notes)
+	}
+	if texts, _ := inbox(d, b); !slices.Equal(texts, []string{"one", "two"}) {
+		t.Errorf("delivered %q", texts)
 	}
 }

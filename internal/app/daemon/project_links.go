@@ -161,18 +161,35 @@ type agentLinks struct {
 	// settled are the pairs settleLinks last went by.
 	settled map[string]*protocol.ElementMeta
 
-	// work are the held messages being sent on, none once closing is set.
+	// work does what was held and is allowed, none once closing is set, and
+	// passing are the requests it is at.
 	work    sync.WaitGroup
 	closing bool
+	passing map[string]bool
 }
 
-// start runs fn beside what called it, unless the daemon is closing.
-func (l *agentLinks) start(fn func()) {
+// pass runs fn on the allowed request id as it is now, beside what called it:
+// unless the daemon is closing, or another is at it.
+func (l *agentLinks) pass(id string, fn func(linkAsk)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.closing {
-		l.work.Go(fn)
+	i := slices.IndexFunc(l.data.Asks, func(a linkAsk) bool { return a.ID == id && a.Allowed })
+	if l.closing || l.passing[id] || i < 0 {
+		return
 	}
+	if l.passing == nil {
+		l.passing = map[string]bool{}
+	}
+	l.passing[id] = true
+	ask := l.data.Asks[i]
+	l.work.Go(func() {
+		defer func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			delete(l.passing, id)
+		}()
+		fn(ask)
+	})
 }
 
 // closeAndWait starts no more, and waits for what runs.
@@ -668,7 +685,9 @@ func (d *Daemon) linkCard(sender *protocol.SessionInfo, ask linkAsk) *protocol.A
 		input, _ := json.Marshal(in)
 		return &protocol.Approval{
 			Id: ask.ID, Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: ask.OtherName, Input: string(input),
-			Since: timestamppb.New(ask.Since), Options: []*protocol.ApprovalOption{{Id: linkAllowOnce}, {Id: linkAllowSession}, {Id: linkAllowAlways}},
+			// No options: a front-end that does not know the card would offer
+			// them, and show nothing of what they allow.
+			Since: timestamppb.New(ask.Since),
 		}
 	}
 	input, _ := json.Marshal(linkCardInput{Project: ask.OtherName, From: d.projectName(sender), Messages: ask.Messages})
@@ -678,10 +697,10 @@ func (d *Daemon) linkCard(sender *protocol.SessionInfo, ask linkAsk) *protocol.A
 	}
 }
 
-// showLinkAsks shows s, as it starts, the cards of what it asked before, and
-// does what was allowed since.
+// showLinkAsks shows s, as it starts, the cards of what it asked before. What
+// was allowed since is done once it has started (passAllowed), or by
+// resumeLinks for one that this daemon takes over.
 func (d *Daemon) showLinkAsks(s *session.Session) {
-	d.passAllowed()
 	d.links.asking.Lock()
 	defer d.links.asking.Unlock()
 	for _, ask := range d.links.get().Asks {
@@ -766,7 +785,16 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 	if allow && !ask.offers(option) {
 		return linkAsk{}, fmt.Errorf("no such option %q", option)
 	}
-	asked := ask
+	if allow && option == linkAllowAlways {
+		// The pair first: kept without the answer it is what the user wants
+		// still, and does what is held (allowHeld), while the other way round
+		// one would be done that was refused.
+		if _, err := d.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
+			ask.key(): {AddedAt: &protocol.HLC{Logical: 1}},
+		}}); err != nil {
+			return linkAsk{}, err // and asked still
+		}
+	}
 	ask.Allowed, ask.Removed = allow, removedAt(d.workspace.get(false).GetState(), ask.key())
 	// The answer and what it allows the session are kept together: of a card
 	// that stays, nothing is allowed.
@@ -786,17 +814,6 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 		return nil
 	}); err != nil {
 		return linkAsk{}, err
-	}
-	if option == linkAllowAlways {
-		if _, err := d.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
-			ask.key(): {AddedAt: &protocol.HLC{Logical: 1}},
-		}}); err != nil {
-			_, undone := d.links.update(id, func(a *linkAsk) bool {
-				*a = asked
-				return true
-			})
-			return linkAsk{}, errors.Join(err, undone) // and asked still
-		}
 	}
 	s.ClearDetachedApproval(id)
 	return ask, nil
@@ -821,11 +838,11 @@ type sessionClearer interface {
 // not wait for it. What a daemon that ends does not get to stays for the next.
 func (d *Daemon) passHeld(ask linkAsk) {
 	ctx := cmp.Or[context.Context](d.ctx, context.Background())
-	if ask.Start != nil {
-		d.links.start(func() { d.passStart(ctx, ask) })
-		return
-	}
-	d.links.start(func() {
+	d.links.pass(ask.ID, func(ask linkAsk) {
+		if ask.Start != nil {
+			d.passStart(ctx, ask)
+			return
+		}
 		// One wait for all of them: a node away is away for each.
 		heard, cancel := context.WithTimeout(ctx, meshAgentWait)
 		defer cancel()
@@ -940,15 +957,27 @@ func (d *Daemon) passStart(ctx context.Context, ask linkAsk) {
 	}
 }
 
-// startHeld starts the agent of ask, if it is what the user was told of still.
-func (d *Daemon) startHeld(ctx context.Context, ask linkAsk) (agentSummary, error) {
+// mayStill says why the start of ask is not to be made any more, nil when it is.
+func (d *Daemon) mayStill(ask linkAsk) error {
 	info, ok := d.storeSessions().Info(ask.Session, nil)
 	if !ok || d.linkKeyOf(info) != ask.Project {
-		return agentSummary{}, errors.New("you moved to another project since")
+		return errors.New("you moved to another project since")
+	}
+	if d.sandboxed(ask.Session) {
+		return errSandboxProject
 	}
 	if key := ask.key(); removedAt(d.workspace.get(false).GetState(), key).After(ask.Removed, key) {
-		return agentSummary{}, errors.New("the user took back since that you start agents there")
+		return errStartTakenBack
 	}
+	return nil
+}
+
+// startHeld starts the agent of ask, if it is what the user was told of still.
+func (d *Daemon) startHeld(ctx context.Context, ask linkAsk) (agentSummary, error) {
+	if err := d.mayStill(ask); err != nil {
+		return agentSummary{}, err
+	}
+	info, _ := d.storeSessions().Info(ask.Session, nil)
 	plan, err := d.planSpawn(info, ask.Start.Args)
 	if err != nil {
 		return agentSummary{}, err
@@ -959,6 +988,7 @@ func (d *Daemon) startHeld(ctx context.Context, ask linkAsk) (agentSummary, erro
 	if d.linkKey(plan.scope) != ask.Other || plan.launch != ask.Start.Launch {
 		return agentSummary{}, errStartChanged
 	}
+	plan.still = func() error { return d.mayStill(ask) }
 	return d.startSpawn(ctx, ask.Session, plan)
 }
 
@@ -1017,14 +1047,14 @@ func (d *Daemon) passAllowed() {
 // they held. A start waits for the session that asked to run: the agent of one
 // that was stopped may not want it any more.
 func (d *Daemon) allowHeld() (held []linkAsk) {
-	st := d.workspace.get(false).GetState()
 	d.links.asking.Lock()
 	defer d.links.asking.Unlock()
+	st := d.workspace.get(false).GetState()
 	for _, ask := range d.links.get().Asks {
 		s, live := d.sessions.get(ask.Session)
 		allowed := workspace.HasLink(st, ask.key())
 		if ask.Start != nil {
-			allowed = live && d.mayStart(ask.Session, ask.Project, ask.Other)
+			allowed = live && s.Info().GetState() == protocol.StateRunning && d.mayStart(ask.Session, ask.Project, ask.Other)
 		}
 		if ask.Allowed || !allowed {
 			continue

@@ -98,14 +98,16 @@ type plannedKey struct{}
 // startingAsPlanned marks a start that the user allowed as it was planned.
 // check is asked once all a launch is made of was read, before its program
 // runs: the settings may have changed while the launcher read them.
-func startingAsPlanned(ctx context.Context, check func() error) context.Context {
+// It is told the folder the program runs in, which for a new worktree is not
+// the one that was planned.
+func startingAsPlanned(ctx context.Context, check func(dir string) error) context.Context {
 	return context.WithValue(ctx, plannedKey{}, check)
 }
 
 // checkPlanned fails when the start of ctx is not what startingAsPlanned says.
-func checkPlanned(ctx context.Context) error {
-	if check, ok := ctx.Value(plannedKey{}).(func() error); ok {
-		return check()
+func checkPlanned(ctx context.Context, dir string) error {
+	if check, ok := ctx.Value(plannedKey{}).(func(string) error); ok {
+		return check(dir)
 	}
 	return nil
 }
@@ -405,7 +407,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > 64<<10 {
 		return agentSummary{}, errors.New("prompt must be non-empty and at most 65536 bytes")
 	}
-	in.Name = strings.Join(strings.Fields(in.Name), " ")
+	in.Name, in.Node = strings.Join(strings.Fields(in.Name), " "), strings.TrimSpace(in.Node)
 	if len(in.Name) > maxSessionName {
 		return agentSummary{}, fmt.Errorf("name must be at most %d bytes", maxSessionName)
 	}
@@ -439,6 +441,12 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 				return held, err
 			}
 		}
+		plan.still = func() error {
+			if !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
+				return errStartTakenBack
+			}
+			return nil
+		}
 	}
 	return d.startSpawn(ctx, peer.id, plan)
 }
@@ -455,6 +463,9 @@ type spawnPlan struct {
 	// command line.
 	protocolPrompt bool
 	launch         spawnLaunch // once planLaunch made it out
+	// still says why the start is not allowed any more, nil when it is. It is
+	// there when launch is.
+	still func() error
 }
 
 // spawnLaunch is what the user is told of a start, and has to be so still when
@@ -627,17 +638,39 @@ func (d *Daemon) planLaunch(ctx context.Context, plan *spawnPlan) error {
 	return nil
 }
 
-// errStartChanged is why a start the user allowed is not made.
-var errStartChanged = errors.New("the project or the agent's settings changed since the user was asked; ask again")
+// Why a start the user allowed is not made.
+var (
+	errStartChanged   = errors.New("the project or the agent's settings changed since the user was asked; ask again")
+	errStartTakenBack = errors.New("the user took back since that you start agents there")
+)
 
-// checkUnchanged fails when plan would not run what planLaunch made out.
-func (d *Daemon) checkUnchanged(ctx context.Context, plan spawnPlan) error {
-	was := plan.launch
-	if err := d.planLaunch(ctx, &plan); err != nil {
+// errStartUnasked is why a start in a new worktree is not made.
+var errStartUnasked = errors.New("what it starts from has settings by which the agent runs without asking the user, and they were not told; tell them, or start from another base")
+
+// checkUnchanged fails when plan, started in dir, would not run what planLaunch
+// made out, or the user takes it back.
+func (d *Daemon) checkUnchanged(ctx context.Context, plan spawnPlan, dir string) error {
+	if err := plan.still(); err != nil {
 		return err
 	}
-	if plan.launch != was {
+	now := plan
+	if err := d.planLaunch(ctx, &now); err != nil {
+		return err
+	}
+	if now.launch != plan.launch {
 		return errStartChanged
+	}
+	if dir == plan.dir || plan.launch.Yolo {
+		return nil
+	}
+	// A new worktree: its settings are those of what it was made from.
+	now.dir = dir
+	launch, err := resolveOpenLaunch(now.request(), nil, d.agents())
+	if err != nil {
+		return err
+	}
+	if launch.RunsUnasked(plan.in.Agent) {
+		return errStartUnasked
 	}
 	return nil
 }
@@ -699,7 +732,7 @@ func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) 
 		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	if plan.launch != (spawnLaunch{}) {
-		ctx = startingAsPlanned(ctx, func() error { return d.checkUnchanged(ctx, plan) })
+		ctx = startingAsPlanned(ctx, func(dir string) error { return d.checkUnchanged(ctx, plan, dir) })
 	}
 	if err := ctx.Err(); err != nil {
 		return agentSummary{}, err

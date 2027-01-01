@@ -18,8 +18,7 @@ func TestProjectStartCardSaysWhatRunsWhere(t *testing.T) {
 	m, _, _ := metaPromptOfflineModel(t)
 	a := &protocol.Approval{
 		Id: "ask", Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: "api",
-		Input:   `{"project":"api","from_project":"web","folder":"/src/api","agent":"claude","profile":"reviewer","model":"opus","yolo":true,"sandbox":"off","worktree":true,"branch":"paging","name":"Pager","task":"Add a cursor to /users"}`,
-		Options: []*protocol.ApprovalOption{{Id: linkAllowOnce}, {Id: linkAllowSession}, {Id: linkAllowAlways}},
+		Input: `{"project":"api","from_project":"web","folder":"/src/api","agent":"claude","profile":"reviewer","model":"opus","yolo":true,"sandbox":"off","worktree":true,"branch":"paging","name":"Pager","task":"Add a cursor to /users"}`,
 	}
 	if isBatchSafeApproval(a) {
 		t.Error("allowed along with the rest, unread")

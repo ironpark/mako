@@ -204,13 +204,16 @@ func (l Launch) RunsUnasked(name string) bool {
 	if len(l.Command) == 0 {
 		return false
 	}
+	// By what it runs: the user may call Claude Code another name.
+	e, known := registry.ByProgram(l.Command[0])
+	if known {
+		name = e.Info.Name
+	}
 	if _, yolo := LiftYoloArgs(name, l.Command[1:]); yolo {
 		return true
 	}
-	if e, ok := registry.Native(name, l.Command[0]); ok {
-		if det, ok := e.Driver.(agent.UnaskedDetector); ok {
-			return det.RunsUnasked(l.Launch)
-		}
+	if det, ok := e.Driver.(agent.UnaskedDetector); known && ok {
+		return det.RunsUnasked(l.Launch)
 	}
 	return false
 }

@@ -1,6 +1,7 @@
 package appserver
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -134,19 +135,34 @@ type RemoteLaunchSplit struct {
 // approval policy that never does, or with full access (PermissionMode). What
 // its config.toml says is not looked at.
 func RunsUnasked(command []string) bool {
-	split := SplitRemoteLaunch(command)
-	approval, sandbox := split.ApprovalPolicy, split.Sandbox
-	for i, arg := range split.ServerArgs {
-		if i == 0 || split.ServerArgs[i-1] != "-c" {
-			continue
+	var approval, sandbox, configApproval, configSandbox string
+	for i := 1; i < len(command) && command[i] != "--"; i++ {
+		arg := command[i]
+		name, val, hasVal := strings.Cut(arg, "=")
+		if !strings.HasPrefix(arg, "--") && len(arg) > 2 && codexFlagTakesValue(arg[:2]) { // -anever
+			name, val, hasVal = arg[:2], strings.TrimPrefix(arg[2:], "="), true
 		}
-		// A flag wins over the same setting given by -c.
-		if v, ok := parseStringConfig(arg, "approval_policy"); ok && split.ApprovalPolicy == "" {
-			approval = v
-		} else if v, ok := parseStringConfig(arg, "sandbox_mode"); ok && split.Sandbox == "" {
-			sandbox = v
+		if !hasVal && codexFlagTakesValue(name) && i+1 < len(command) && command[i+1] != "--" {
+			i++
+			val = command[i]
+		}
+		switch name {
+		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
+			return true
+		case "-a", "--ask-for-approval":
+			approval = val
+		case "-s", "--sandbox":
+			sandbox = val
+		case "-c", "--config":
+			if v, ok := parseStringConfig(val, "approval_policy"); ok {
+				configApproval = v
+			} else if v, ok := parseStringConfig(val, "sandbox_mode"); ok {
+				configSandbox = v
+			}
 		}
 	}
+	// A flag wins over the same setting given by -c.
+	approval, sandbox = cmp.Or(approval, configApproval), cmp.Or(sandbox, configSandbox)
 	return approval == "never" || PermissionMode(approval, sandbox, "") == "bypassPermissions"
 }
 
