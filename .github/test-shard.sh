@@ -87,7 +87,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.4.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.5.0 "$@"
   fi
 }
 
@@ -95,11 +95,14 @@ run_testimpact() {
   if command -v testimpact >/dev/null 2>&1; then
     testimpact "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testimpact@v0.4.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testimpact@v0.5.0 "$@"
   fi
 }
 
 args=(-j "${TESTFAST_JOBS:-4}" -count=1 -title "test-$shard")
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  args+=(-gha-annotations)
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(-summary "$GITHUB_STEP_SUMMARY")
 fi
@@ -122,19 +125,14 @@ if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
   rc=$?
   set -e
   if [ -f "$events_file" ]; then
-    shadow_json=$(run_testimpact shadow -plan "$tia_plan" -events "$events_file" || true)
+    shadow_args=(-plan "$tia_plan" -events "$events_file")
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      shadow_args+=(-summary "$GITHUB_STEP_SUMMARY")
+    fi
+    shadow_json=$(run_testimpact shadow "${shadow_args[@]}" || true)
     if [ -n "$shadow_json" ]; then
       echo "test-shard($shard) shadow evaluation:"
       echo "$shadow_json"
-      if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-        {
-          echo "#### TIA Shadow Evaluation (\`test-$shard\`)"
-          echo '```json'
-          echo "$shadow_json"
-          echo '```'
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
-      fi
     fi
   fi
   exit "$rc"

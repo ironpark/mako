@@ -100,7 +100,7 @@ jobs:
         with:
           build: linux
           save: 'true'
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
 
       - name: Check formatting
         run: |
@@ -220,12 +220,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 25
           persist-credentials: false
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
 
       - id: cache-key
         env:
@@ -236,15 +236,18 @@ jobs:
           set -euo pipefail
           goversion=$(go env GOVERSION)
           goexp=$(go env GOEXPERIMENT)
-          prefix="tia-v3-linux-amd64-${goversion}-cgo0-${goexp}-${BASE_SHA}-"
-          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          base_prefix="tia-v4-linux-amd64-${goversion}-cgo0-${goexp}-"
+          echo "exact_prefix=${base_prefix}${BASE_SHA}-" >> "$GITHUB_OUTPUT"
+          echo "fallback_prefix=${base_prefix}" >> "$GITHUB_OUTPUT"
 
       - id: restore-index
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/tia-index/tia-index.json.gz
-          key: ${{ steps.cache-key.outputs.prefix }}exact
-          restore-keys: ${{ steps.cache-key.outputs.prefix }}
+          key: ${{ steps.cache-key.outputs.exact_prefix }}exact
+          restore-keys: |
+            ${{ steps.cache-key.outputs.exact_prefix }}
+            ${{ steps.cache-key.outputs.fallback_prefix }}
 
       - name: Generate TIA plan
         env:
@@ -289,7 +292,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -317,7 +320,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -345,7 +348,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
