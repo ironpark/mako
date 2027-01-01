@@ -310,6 +310,7 @@ type ListAgentsResult struct {
 type OtherProject struct {
 	Name    string       `json:"name"`
 	Allowed bool         `json:"allowed"`
+	Starts  bool         `json:"start_allowed,omitempty"`
 	Agents  []OtherAgent `json:"agents"`
 }
 

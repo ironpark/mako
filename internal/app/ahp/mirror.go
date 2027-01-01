@@ -380,7 +380,7 @@ func mirrorableApproval(a *protocol.Approval) bool {
 		return false
 	}
 	switch a.GetKind() {
-	case protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage, protocol.ToolQuestion:
+	case protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage, protocol.ToolProjectStart, protocol.ToolQuestion:
 		return false
 	}
 	return true

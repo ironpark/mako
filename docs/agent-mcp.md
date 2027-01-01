@@ -19,7 +19,7 @@ receive these tools.
 | --- | --- | --- |
 | `list_agents` | Optional `other_projects` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. With `other_projects: true`, also the agents of other projects that take messages, on this node and others; see [Messages to another project](#messages-to-another-project). |
 | `list_agent_profiles` | Optional `node` | Only the spawnable agent configurations and profile presets on this node (or on another node of this project when `node` is specified), plus other project `nodes` and their presets. |
-| `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
+| `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `project`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
 | `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. A message to an agent of another project may wait for the user first; see [Messages to another project](#messages-to-another-project). |
 | `read_messages` | Optional `after_id`, `ack_through`, `limit` | Instant, non-blocking snapshot of pending messages in your inbox. Returns `messages` and `next_after_id`. |
 | `watch_agent` | `session_id`, optional `until` (`turn` or `output`), `text` | Registers a non-blocking one-shot notification for another agent in the project: Mako pushes a note into your session when its turn ends (`until=turn`, default), when its terminal prints `text` (`until=output`, this node only), or early if it waits on the user or exits. Returns immediately (`watch_id` or `already_matched: true`). |
@@ -480,6 +480,33 @@ otherwise lets its agents answer without asking again. What the user allowed
 waits up to a minute for a node that is away, and the agent is told of what was
 not sent. It is not sent either to an agent that has moved to another project
 since the user was asked.
+
+### Starting an agent in another project
+
+`spawn_agent` also starts an agent in another project of its node, when the user
+allows it: by `project`, the project's name or ID or the absolute path of a
+folder of it, or by a `folder` outside the caller's own project. Any folder will
+do, a project of Mako's or not. `list_agents` with `other_projects: true` says
+in `start_allowed` where no one is asked.
+
+Nothing runs until the user answers. `spawn_agent` returns at once with `state:
+"pending_approval"` and an `approval_id`, and a card on the caller's session
+shows the folder, the agent with its model and settings, and the task in full.
+
+- **Allow once** starts that one. It is started as the card says or not at all:
+  when the project or the agent's settings changed since, the caller is told to
+  ask again.
+- **Allow for this session** also lets the session start more there.
+- **Always allow** lets every agent of the caller's project start agents in the
+  other, not the other way round. Settings lists these pairs beside those of
+  messages, and removes them.
+- **Deny** starts nothing, and the agent is told the reason the user gives.
+
+The agent hears in a note what became of it. What it started is of its team: it
+reads, messages and stops it as any it starts, and gets no closer to the other
+agents of that project. To message those is allowed apart. A session has up to 8
+starts waiting, and a sandboxed agent starts none in another project. On another
+node, an agent is started within its own project only.
 
 ## Reading another agent
 

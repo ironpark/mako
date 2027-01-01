@@ -185,7 +185,7 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 	}
 	if d.links.owns(r.GetApprovalId()) {
 		if external {
-			return fmt.Errorf("messages between projects are allowed in Mako")
+			return fmt.Errorf("what an agent does in another project is allowed in Mako")
 		}
 		return d.answerLinkAsk(s, r)
 	}

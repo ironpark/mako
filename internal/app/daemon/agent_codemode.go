@@ -253,7 +253,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 		makeAgentTool("agents", "spawn", "spawn_agent",
-			"Start a new Mako agent session in this project with a task, optionally in an isolated git worktree or on another project node.",
+			"Start a new Mako agent session in this project with a task, optionally in an isolated git worktree, on another node of the project, or, once the user allows it, in another project.",
 			toolSpecOpts{
 				dynamicDesc: true,
 				descFn:      func(snap agentMCPSnapshot) string { return snap.spawnAgentDesc },

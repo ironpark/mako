@@ -508,7 +508,9 @@ an edit, so a front-end archives nothing with one.
 
 **Agent links.** `agent_links` holds the pairs of projects whose agents the
 user lets message each other for good, keyed `message`, NUL, the one project,
-NUL and the other, the lesser first (revision 114). A project is its scope as
+NUL and the other, the lesser first (revision 114). Those keyed `start`, NUL,
+one project, NUL and another let the agents of the first start agents in the
+second, and not the other way (revision 116). A project is its scope as
 `SessionInfo.agent_scope` has it, or `folder:<node_id>:<path>` for a folder of
 one node. A daemon adds a pair as the user answers a card. A front-end's edit
 only takes one back, with `removed_at`: whatever else it says of
@@ -797,6 +799,14 @@ the name of the recipient's node when that is another (revision 115).
 `terminal` is refused. The approval gets another `id` with each message that
 joins it, so that an answer is to what the user was shown. An external
 front-end does not answer it.
+
+An agent's start of another in a different project (kind `project_start`,
+revision 116) has the project's name as `detail`, and as `input` `{"project",
+"from_project", "folder", "agent", "profile", "model", "effort", "yolo",
+"sandbox", "worktree", "branch", "base", "name", "task"}`, those that are empty
+left out. `allow` starts that one, with the option `session` lets the session
+start more there, and with `always` every agent of its project. It is otherwise
+answered as `project_message` is.
 
 A secret an agent asks for (kind `secret`, revision 62) is answered with
 the secret sealed to the request; see [Secrets](#secrets).

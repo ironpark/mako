@@ -206,7 +206,6 @@ func TestProjectMCPScopeAndOwnership(t *testing.T) {
 		{Name: "watch_agent", Arguments: watchAgentArgs{SessionID: other.ID()}},
 		{Name: "read_agent", Arguments: readAgentArgs{SessionID: other.ID()}},
 		{Name: "send_message", Arguments: map[string]any{"to": sibling.ID(), "text": "forged", "from": other.ID()}},
-		{Name: "spawn_agent", Arguments: map[string]any{"prompt": "escape", "project": other.Info().GetProject()}},
 	} {
 		result, err := client.CallTool(t.Context(), &req)
 		if err == nil && !result.IsError {

@@ -3,6 +3,8 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -401,105 +403,252 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			if d.sandboxed(peer.id) {
 				return agentSummary{}, errSandboxRemote
 			}
+			if strings.TrimSpace(in.Project) != "" {
+				return agentSummary{}, errors.New("an agent of another project is started on this node only")
+			}
 			return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, pn, rawNode, in)
 		}
 	}
+	plan, err := d.planSpawn(info, in)
+	if err != nil {
+		return agentSummary{}, err
+	}
+	if plan.scope != scope && !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
+		return d.askToStart(peer, plan)
+	}
+	return d.startSpawn(ctx, peer.id, plan)
+}
 
-	projectDir := info.GetProject()
-	worktree := info.GetWorktree()
-	explicitFolder := false
-	if folder := strings.TrimSpace(in.Folder); folder != "" {
+// spawnPlan is a start on this node an agent asked for, as it would be made.
+type spawnPlan struct {
+	in       spawnAgentArgs
+	scope    string // the project it starts in
+	dir      string
+	worktree *protocol.Worktree
+	picked   bool // the agent picked the folder or a new worktree
+	prompter agent.Prompter
+	// protocolPrompt says the task goes over the agent's protocol, not its
+	// command line.
+	protocolPrompt bool
+	launch         spawnLaunch
+}
+
+// spawnLaunch is what the user is told of a start, and has to be so still when
+// they allow it.
+type spawnLaunch struct {
+	Folder   string `json:"folder"`
+	Agent    string `json:"agent"`
+	Profile  string `json:"profile,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Yolo     bool   `json:"yolo,omitempty"`
+	Sandbox  string `json:"sandbox,omitempty"`
+	Worktree bool   `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Base     string `json:"base,omitempty"`
+	// Command is a digest of what is run, which the user is not shown.
+	Command string `json:"command,omitempty"`
+}
+
+// planSpawn makes out where and how the agent in asks for starts, for the one
+// of session info: in its own project, or in another, which is for the user to
+// allow. It starts nothing.
+func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
+	var (
+		own       = d.projectScope(info)
+		sandboxed = d.sandboxed(info.GetId())
+		folder    = strings.TrimSpace(in.Folder)
+		plan      = spawnPlan{scope: own, dir: info.GetProject(), worktree: info.GetWorktree()}
+	)
+	if folder != "" {
 		if !filepath.IsAbs(folder) || !dirExists(folder) {
-			return agentSummary{}, fmt.Errorf("folder %q does not exist", folder)
+			return spawnPlan{}, fmt.Errorf("folder %q does not exist", folder)
 		}
 		folder = filepath.Clean(folder)
-		if d.projectScope(&protocol.SessionInfo{Project: folder}) != scope {
-			return agentSummary{}, errors.New("folder is not in this project")
+		plan.scope = d.folderProject(folder)
+	}
+	if name := strings.TrimSpace(in.Project); name != "" {
+		if sandboxed {
+			return spawnPlan{}, errSandboxProject
 		}
-		explicitFolder = true
-		if d.sandboxed(peer.id) {
-			allowed := launchgate.Roots(projectDir, d.projectDirs(projectDir))
-			if worktree != nil {
+		scope, dir, err := d.projectNamed(name)
+		if err != nil {
+			return spawnPlan{}, err
+		}
+		if folder == "" && scope != own {
+			folder, plan.scope = dir, scope
+		} else if plan.scope != scope {
+			return spawnPlan{}, errors.New("folder is not in that project")
+		}
+	}
+	if plan.scope != own {
+		if sandboxed {
+			return spawnPlan{}, errSandboxProject
+		}
+		// What the user is shown is where it starts, whatever a link says later.
+		folder = cleanPath(folder)
+	}
+	if folder != "" {
+		if sandboxed {
+			allowed := launchgate.Roots(plan.dir, d.projectDirs(plan.dir))
+			if plan.worktree != nil {
 				// A sandboxed session in a worktree cannot widen a child out of
 				// that worktree (e.g. back into the main repository).
-				allowed = []string{projectDir}
+				allowed = []string{plan.dir}
 			}
 			if !withinAnySandboxRoot(folder, allowed) {
-				return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent outside its workspace roots")
+				return spawnPlan{}, errors.New("a sandboxed session cannot spawn an agent outside its workspace roots")
 			}
 			for _, childRoot := range launchgate.Roots(folder, d.projectDirs(folder)) {
 				if !withinAnySandboxRoot(childRoot, allowed) {
-					return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent with wider workspace roots")
+					return spawnPlan{}, errors.New("a sandboxed session cannot spawn an agent with wider workspace roots")
 				}
 			}
 		}
-		if cleanPath(folder) != cleanPath(projectDir) {
-			projectDir = folder
-			if !d.sandboxed(peer.id) || worktree == nil {
-				worktree = nil
+		if cleanPath(folder) != cleanPath(plan.dir) {
+			plan.dir = folder
+			if !sandboxed || plan.worktree == nil {
+				plan.worktree = nil
 			}
 		}
 	}
-	if in.Worktree || strings.TrimSpace(in.Branch) != "" {
-		if d.sandboxed(peer.id) {
-			return agentSummary{}, errSandboxWorktree
+	in.Branch, in.Base = strings.TrimSpace(in.Branch), strings.TrimSpace(in.Base)
+	in.Worktree = in.Worktree || in.Branch != ""
+	if in.Worktree {
+		if sandboxed {
+			return spawnPlan{}, errSandboxWorktree
 		}
-		if !explicitFolder && info.GetWorktree().GetRepo() != "" {
-			projectDir = info.GetWorktree().GetRepo()
+		if folder == "" && info.GetWorktree().GetRepo() != "" {
+			plan.dir = info.GetWorktree().GetRepo()
 		}
-		worktree = &protocol.Worktree{
-			Branch: strings.TrimSpace(in.Branch),
-			Start:  strings.TrimSpace(in.Base),
-		}
+		plan.worktree = &protocol.Worktree{Branch: in.Branch, Start: in.Base}
 	}
+	plan.picked = folder != "" || in.Worktree
 
 	if in.Agent == "" {
 		in.Agent = info.GetAgent()
 	}
-	if in.Agent == agentcli.CloudAgent && d.sandboxed(peer.id) {
-		return agentSummary{}, errors.New("a sandboxed session cannot spawn a cloud session")
+	if in.Agent == agentcli.CloudAgent && sandboxed {
+		return spawnPlan{}, errors.New("a sandboxed session cannot spawn a cloud session")
 	}
-	configured, ok := agentspec.Lookup(in.Agent, d.agents())
+	agents := d.agents()
+	configured, ok := agentspec.Lookup(in.Agent, agents)
 	if !ok || !configured.Launchable() {
-		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
+		return spawnPlan{}, errors.New("unknown agent; use list_agents for available agents")
 	}
-	prompter, err := spawnPrompter(configured)
-	if err != nil {
-		return agentSummary{}, err
+	var err error
+	if plan.prompter, err = spawnPrompter(configured); err != nil {
+		return spawnPlan{}, err
 	}
-	protocolPrompt := usesProtocolPrompt(configured)
-	if explicitFolder || in.Worktree || strings.TrimSpace(in.Branch) != "" {
-		ctx = pickingFolder(ctx) // checked on the launch the start resolves
-	}
+	plan.protocolPrompt = usesProtocolPrompt(configured)
 	var picks *[]string
+	yolo := configured.EffectiveYolo(in.Agent)
 	if in.Profile != "" {
 		profile, ok := configured.Profile(in.Profile)
 		if !ok {
-			return agentSummary{}, errors.New("unknown agent profile")
+			return spawnPlan{}, errors.New("unknown agent profile")
 		}
 		if !profile.EffectiveAgentAllowed(configured) {
-			return agentSummary{}, errors.New("this profile is not enabled for agent spawning")
+			return spawnPlan{}, errors.New("this profile is not enabled for agent spawning")
 		}
-		picks = profile.ContextServers
+		picks, yolo = profile.ContextServers, profile.EffectiveYolo(in.Agent, configured)
 	} else if !configured.AgentAllowed() {
-		return agentSummary{}, errors.New("this agent default configuration is not enabled for agent spawning")
+		return spawnPlan{}, errors.New("this agent default configuration is not enabled for agent spawning")
 	}
 	if !d.agentMCPEnabled(picks) {
-		return agentSummary{}, errors.New("the mako MCP server is disabled for this profile")
+		return spawnPlan{}, errors.New("the mako MCP server is disabled for this profile")
+	}
+	plan.in = in
+	if plan.scope == own {
+		return plan, nil
+	}
+	// Asked again once the user has answered, it is the same start.
+	plan.in.Project, plan.in.Folder = "", folder
+	launch, err := resolveOpenLaunch(plan.request(), nil, agents)
+	if err != nil {
+		return spawnPlan{}, err
+	}
+	command, err := json.Marshal([]any{launch.Command, launch.Protocol, launch.ACP})
+	if err != nil {
+		return spawnPlan{}, err
+	}
+	plan.launch = spawnLaunch{
+		Folder: plan.dir, Agent: in.Agent, Profile: in.Profile, Model: launch.Model, Effort: launch.Effort, Yolo: yolo,
+		Sandbox: launch.Sandbox, Worktree: in.Worktree, Branch: in.Branch, Base: in.Base,
+		Command: fmt.Sprintf("%x", sha256.Sum256(command)),
+	}
+	return plan, nil
+}
+
+// request is the start of p, its task left out.
+func (p spawnPlan) request() *protocol.OpenSession {
+	return &protocol.OpenSession{Agent: p.in.Agent, Profile: p.in.Profile, Project: p.dir, Worktree: p.worktree}
+}
+
+// folderProject is the scope of the project folder is in.
+func (d *Daemon) folderProject(folder string) string {
+	return d.projectScope(&protocol.SessionInfo{Project: folder})
+}
+
+// projectNamed finds the project an agent names, by the path of a folder of
+// it, or by its name or ID as the user knows it, and a folder to start in.
+func (d *Daemon) projectNamed(name string) (scope, dir string, err error) {
+	if filepath.IsAbs(name) {
+		if !dirExists(name) {
+			return "", "", fmt.Errorf("folder %q does not exist", name)
+		}
+		return d.folderProject(name), filepath.Clean(name), nil
+	}
+	found := map[string]string{}
+	add := func(folder string) {
+		if folder != "" && dirExists(folder) {
+			if scope := d.folderProject(folder); found[scope] == "" {
+				found[scope] = folder
+			}
+		}
+	}
+	for _, p := range d.projects.get() {
+		if p.GetId() == name || p.GetName() == name {
+			for _, folder := range p.GetPaths() {
+				add(folder)
+			}
+		}
+	}
+	for _, info := range d.listSessions() {
+		if !d.isLocalSSHSession(info.GetId()) && d.projectName(info) == name {
+			add(cmp.Or(info.GetWorktree().GetRepo(), info.GetProject()))
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", "", fmt.Errorf("no project of this node is called %q; give the path of a folder of it", name)
+	case 1:
+		for scope, dir := range found {
+			return scope, dir, nil
+		}
+	}
+	return "", "", fmt.Errorf("several projects of this node are called %q; give the path of a folder of the one you mean", name)
+}
+
+// startSpawn starts the agent plan is of, in the team of session parent.
+func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) (agentSummary, error) {
+	in := plan.in
+	if plan.picked {
+		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	if err := ctx.Err(); err != nil {
 		return agentSummary{}, err
 	}
-	prompt := spawnTask(in.Agent, peer.id, "", in.Prompt)
-	openReq := &protocol.OpenSession{Agent: in.Agent, Profile: in.Profile, Project: projectDir, Worktree: worktree}
-	if !protocolPrompt {
-		openReq.Args = prompter.PromptArgs(prompt)
+	prompt := spawnTask(in.Agent, parent, "", in.Prompt)
+	openReq := plan.request()
+	if !plan.protocolPrompt {
+		openReq.Args = plan.prompter.PromptArgs(prompt)
 	}
-	child, err := d.startSessionAs(ctx, newSessionID(), openReq, peer.id)
+	child, err := d.startSessionAs(ctx, newSessionID(), openReq, parent)
 	if err != nil {
 		return agentSummary{}, err
 	}
-	if protocolPrompt {
+	if plan.protocolPrompt {
 		if err := d.sendSpawnPrompt(child, prompt); err != nil {
 			_ = d.closeSession(child.ID())
 			return agentSummary{}, err
@@ -514,8 +663,8 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return agentSummary{}, fmt.Errorf("agent %s started but could not be named: %w", child.ID(), err)
 		}
 	}
-	info = child.Info()
-	summary := summarizeAgent(info, peer.id, d.takesMessages(info))
+	info := child.Info()
+	summary := summarizeAgent(info, parent, d.takesMessages(info))
 	summary.Hint = spawnHint(in.Agent, "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends).")
 	if f := info.GetWorktree().GetSkippedHooks(); f != "" {
 		summary.Hint += " Its worktree's setup_cmd from " + f + " did not run, because the user has not trusted that file. Tell the user: they can review and trust it with `" + repotrust.AllowCommand("", f) + "`. You cannot trust it for them."
