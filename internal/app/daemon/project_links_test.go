@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -195,21 +197,21 @@ func TestTheUserAllowsAndTakesBackAPair(t *testing.T) {
 	}
 }
 
-// What is asked is asked again by the daemon after, and what was allowed holds.
-func TestLinkAsksOutliveTheDaemon(t *testing.T) {
+// What is asked is asked again once the session runs, under this daemon or the
+// next, until the user answers or the session is deleted.
+func TestARequestStandsAsLongAsItsSession(t *testing.T) {
 	d, a, a2, b := linkedDaemon(t)
 	writeTo(t, d, a, b, "one")
 	answerCard(t, d, a, protocol.DecisionAllow, "", "")
 	writeTo(t, d, a2, b, "two")
-	a2.ClearDetachedApproval(a2.Info().GetApproval().GetId())
-	var kept agentLinks
-	if _, err := kept.load(filepath.Dir(d.links.path)); err != nil {
-		t.Fatal(err)
+	a2.ClearDetachedApproval(a2.Info().GetApproval().GetId()) // as its program ends
+	nextDaemon(t, d)
+	d.resumeLinks()
+	if a2.Info().GetApproval() != nil || len(d.links.get().Asks) != 1 {
+		t.Fatalf("with its session away, %+v is asked", d.links.get().Asks)
 	}
-	d.links.mu.Lock()
-	d.links.data = kept.data
-	d.links.mu.Unlock()
-	d.restoreLinkAsks()
+	d.showLinkAsks(a2)
+	d.showLinkAsks(a2)
 	answerCard(t, d, a2, protocol.DecisionAllow, "", "")
 	if texts, _ := inbox(d, b); !slices.Equal(texts, []string{"one", "two"}) {
 		t.Fatalf("delivered %q", texts)
@@ -218,6 +220,184 @@ func TestLinkAsksOutliveTheDaemon(t *testing.T) {
 	d.links.forget(a2.ID())
 	if held := d.links.get(); len(held.Grants)+len(held.Asks) > 0 {
 		t.Errorf("deleted sessions leave %+v", held)
+	}
+}
+
+// nextDaemon has d go by what it has on disk.
+func nextDaemon(t *testing.T, d *Daemon) {
+	t.Helper()
+	var kept agentLinks
+	if _, err := kept.load(filepath.Dir(d.links.path)); err != nil {
+		t.Fatal(err)
+	}
+	d.links.mu.Lock()
+	d.links.data, d.links.settled = kept.data, nil
+	d.links.mu.Unlock()
+}
+
+// What the user allowed is sent though the daemon ends amid it, and no more of
+// it than is left.
+func TestAllowedMessagesOutliveTheDaemon(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	writeTo(t, d, a, b, "one")
+	writeTo(t, d, a, b, "two")
+	d.links.closeAndWait() // it sends no more
+	card := a.Info().GetApproval()
+	if err := d.answerApproval(t.Context(), a, &protocol.AnswerApproval{SessionId: a.ID(), ApprovalId: card.GetId(), Decision: protocol.DecisionAllow}, true); err != nil {
+		t.Fatal(err)
+	}
+	if texts, _ := inbox(d, b); len(texts) > 0 {
+		t.Fatalf("sent %q by a daemon that ends", texts)
+	}
+	nextDaemon(t, d)
+	d.links.closing = false
+	d.resumeLinks()
+	d.links.work.Wait()
+	if texts, _ := inbox(d, b); !slices.Equal(texts, []string{"one", "two"}) {
+		t.Errorf("the next daemon sent %q", texts)
+	}
+	if asks := d.links.get().Asks; len(asks) > 0 {
+		t.Errorf("%+v is left once sent", asks)
+	}
+}
+
+// A card is answered on the session it is of.
+func TestACardIsAnsweredOnItsSession(t *testing.T) {
+	d, a, a2, b := linkedDaemon(t)
+	writeTo(t, d, a, b, "one")
+	card := a.Info().GetApproval()
+	if err := d.answerLinkAsk(a2, &protocol.AnswerApproval{ApprovalId: card.GetId(), Decision: protocol.DecisionAllow}); err == nil {
+		t.Error("another session's answer was taken")
+	}
+	if a.Info().GetApproval().GetId() != card.GetId() {
+		t.Error("the card is gone")
+	}
+	answerCard(t, d, a, protocol.DecisionAllow, "", "")
+}
+
+// Messages sent at once, while the user answers, are each sent or asked of, and
+// the card on the session is one that can be answered.
+func TestRequestsAndCardsAgree(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	peer := d.projectAgents.peer(a.ID())
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() {
+			if i%4 == 3 {
+				id := a.Info().GetApproval().GetId()
+				_ = d.answerApproval(t.Context(), a, &protocol.AnswerApproval{SessionId: a.ID(), ApprovalId: id, Decision: protocol.DecisionDeny}, true)
+				return
+			}
+			if _, err := d.sendAgentMessage(t.Context(), peer, b.ID(), "hello"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	asks, card := d.links.get().Asks, a.Info().GetApproval()
+	if len(asks) > 1 || (len(asks) == 1) != (card != nil) || card != nil && asks[0].ID != card.GetId() {
+		t.Fatalf("the session shows %v of %+v", card, asks)
+	}
+}
+
+// The user reads all that goes.
+func TestTheCardHasTheMessagesWhole(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	long := strings.Repeat("long ", maxAgentMessage/5)
+	writeTo(t, d, a, b, long)
+	var in linkCardInput
+	if err := json.Unmarshal([]byte(a.Info().GetApproval().GetInput()), &in); err != nil || in.Messages[0].Text != strings.TrimSpace(long) && in.Messages[0].Text != long {
+		t.Fatalf("the card has %d bytes of %d, %v", len(in.Messages[0].Text), len(long), err)
+	}
+	peer := d.projectAgents.peer(a.ID())
+	writeTo(t, d, a, b, long)
+	if _, err := d.sendAgentMessage(t.Context(), peer, b.ID(), long); !errors.Is(err, errLinkAsksFull) {
+		t.Errorf("past %d bytes: %v", maxHeldBytes, err)
+	}
+}
+
+// Whichever way a message is read, one whose permission was taken back is not
+// given, however soon; and one already being given is not withdrawn.
+func TestATakenBackMessageIsNotGiven(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	writeTo(t, d, a, b, "one")
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowAlways, "")
+	messages, peer := &d.projectAgents.messages, d.projectAgents.peer(b.ID())
+	peer.delivery.mu.Lock() // as what gives an agent its messages does
+	defer peer.delivery.mu.Unlock()
+	batch, _ := messages.pending(b.ID())
+	if len(batch) != 1 || !messages.hand(b.ID(), batch) {
+		t.Fatalf("%+v is not given", batch)
+	}
+	takeBack := func(settle bool) {
+		t.Helper()
+		key := workspace.MessageLink(d.linkKey(d.projectScope(a.Info())), d.linkKey(d.projectScope(b.Info())))
+		if _, err := d.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{key: {RemovedAt: &protocol.HLC{Logical: 1}}}}); err != nil {
+			t.Fatal(err)
+		}
+		if settle {
+			d.workspaceChanged()
+		}
+	}
+	takeBack(true)
+	if err := messages.delivered(b.ID(), batch[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	messages.handed(b.ID())
+	history := func() []agentMessage {
+		t.Helper()
+		got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{IncludeHistory: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Messages
+	}
+	if got := history(); len(got) != 1 || got[0].State != "delivered" || got[0].Link != nil {
+		t.Fatalf("one given amid is kept as %+v", got)
+	}
+
+	writeTo(t, d, a, b, "two")
+	answerCard(t, d, a, protocol.DecisionAllow, "", "")
+	batch, _ = messages.pending(b.ID())
+	takeBack(false) // and nothing has gone by it yet
+	if waiting, _ := messages.pending(b.ID()); len(waiting) > 0 || messages.hand(b.ID(), batch) {
+		t.Errorf("%+v is given still", waiting)
+	}
+	if got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{}); err != nil || len(got.Messages) > 0 {
+		t.Errorf("read_messages has %+v, %v", got.Messages, err)
+	}
+	if got := history(); len(got) != 1 {
+		t.Errorf("the history has %+v", got)
+	}
+	sent, err := d.readAgentMessages(t.Context(), d.projectAgents.peer(a.ID()), readMessagesArgs{IncludeSent: true, State: "withdrawn"})
+	if err != nil || len(sent.Messages) != 1 || sent.Messages[0].Text != "two" {
+		t.Errorf("the sender finds %+v, %v", sent.Messages, err)
+	}
+}
+
+// Closing a session takes nothing back: what it was allowed to send arrives.
+func TestAClosedSessionsMessagesArrive(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	writeTo(t, d, a, b, "one")
+	answerCard(t, d, a, protocol.DecisionAllow, "", "")
+	d.links.forget(a.ID())
+	d.settleLinks()
+	if texts, _ := inbox(d, b); !slices.Equal(texts, []string{"one"}) {
+		t.Errorf("%q is left", texts)
+	}
+}
+
+// A front-end takes back pairs, and writes nothing else.
+func TestOnlyPairsAreTakenBack(t *testing.T) {
+	at := &protocol.HLC{Logical: 1}
+	good := workspace.MessageLink("b", "a")
+	edit := &protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
+		good: {RemovedAt: at, AddedAt: at}, "message\x00b\x00a": {RemovedAt: at}, "junk": {RemovedAt: at}, "message\x00a": {RemovedAt: at},
+		"message\x00a\x00b\x00c": {RemovedAt: at}, workspace.MessageLink("c", "d"): {AddedAt: at},
+	}}
+	onlyUnlinks(edit)
+	if len(edit.AgentLinks) != 1 || edit.AgentLinks[good].GetAddedAt() != nil || edit.AgentLinks[good].GetRemovedAt() == nil {
+		t.Errorf("leaves %v", edit.AgentLinks)
 	}
 }
 
@@ -264,6 +444,7 @@ func TestASandboxedAgentAsksForNoOtherProject(t *testing.T) {
 	here, there := t.TempDir(), t.TempDir()
 	for _, rec := range []sessionstore.Record{
 		{ID: "boxed", Def: sessionstore.Definition{Agent: "claude", Sandbox: agentspec.SandboxWorkspace, Request: &protocol.OpenSession{Project: here}}},
+		{ID: "boxed2", Def: sessionstore.Definition{Agent: "claude", Sandbox: agentspec.SandboxWorkspace, Request: &protocol.OpenSession{Project: there}}},
 		{ID: "free", Def: sessionstore.Definition{Agent: "claude", Request: &protocol.OpenSession{Project: there}}},
 	} {
 		seedTestRecord(t, d, rec)
@@ -271,6 +452,12 @@ func TestASandboxedAgentAsksForNoOtherProject(t *testing.T) {
 	peer := &agentPeer{id: "boxed"}
 	if _, err := d.sendAgentMessage(t.Context(), peer, "free", "hello"); err == nil {
 		t.Error("a sandboxed agent writes to one outside")
+	}
+	// Nor to one in a sandbox as tight, of a project it is not told of.
+	if info, ok := d.storeSessions().Info("boxed2", nil); !ok {
+		t.Fatal("not kept")
+	} else if _, err := d.askToMessage(peer, info, "hello"); !errors.Is(err, errSandboxReach) {
+		t.Errorf("asks for another sandbox: %v", err)
 	}
 	if len(d.links.get().Asks) > 0 {
 		t.Error("the user is asked for what the sandbox refuses")
@@ -286,6 +473,7 @@ func TestASandboxedAgentAsksForNoOtherProject(t *testing.T) {
 func FuzzLinkPermissions(f *testing.F) {
 	f.Add([]byte{0, 1, 12, 3, 24, 5})
 	f.Add([]byte{1, 0, 4, 3, 2, 13, 3, 25})
+	f.Add([]byte{48, 13, 50}) // taken back on a node whose clock no other has set
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		sessions, projects := []string{"s0", "s1"}, []string{"p0", "p1", "p2"}
 		nodes := [2]*Daemon{}

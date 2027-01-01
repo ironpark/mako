@@ -1490,7 +1490,7 @@ func (s *Session) HoldDetachedApproval(a *protocol.Approval) (DetachedApproval, 
 func (s *Session) ReplaceDetachedApproval(id string, a *protocol.Approval) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	i := slices.IndexFunc(s.detachedAsks, func(ask detachedAsk) bool { return ask.approval.GetId() == id })
+	i := slices.IndexFunc(s.detachedAsks, func(ask *detachedAsk) bool { return ask.approval.GetId() == id })
 	if i < 0 || a == nil {
 		return false
 	}

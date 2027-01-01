@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // The agents of one project on several nodes see and message each other.
@@ -121,16 +122,19 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
 		}
 	}
-	// Until the message is in the inbox, no permission it goes by is taken back.
-	d.links.passing.RLock()
-	defer d.links.passing.RUnlock()
+	// Read before the permission is looked up: one taken back from here on is
+	// later than what the message goes by, and takes it back too.
+	st := d.workspace.get(false).GetState()
 	target, err := d.projectTarget(scope, from, to)
 	if err != nil {
 		return agentMessage{}, err
 	}
 	ends := messageEnds{from: scope, to: d.projectScope(target.Info())}
 	if ends.from != ends.to {
-		ends.linked = !d.reachable(scope, from, target.Info())
+		if !d.reachable(scope, from, target.Info()) {
+			key := workspace.MessageLink(d.linkKey(ends.from), d.linkKey(ends.to))
+			ends.link = &messageLink{Key: key, Removed: removedAt(st, key)}
+		}
 		if sender, ok := d.storeSessions().Info(from, nil); ok {
 			ends.fromName = d.projectName(sender)
 		}

@@ -171,6 +171,10 @@ func (d *Daemon) offerMessages(conn net.Conn, s *session.Session, msg hookMessag
 		return false
 	}
 	batch := deliveryOf(waiting)
+	if !messages.hand(peer.id, batch) {
+		return false
+	}
+	defer messages.handed(peer.id)
 	text := d.agentPrompt(batch)
 	offer := messageOffer{
 		Through: batch[len(batch)-1].ID, Text: messageHead(text), Log: log, Offset: size, Slot: slot,

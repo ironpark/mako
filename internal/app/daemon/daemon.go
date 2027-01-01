@@ -347,6 +347,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	d.workspace.isSSHSession = d.isLocalSSHSession
 	d.projectAgents.messages.isSSHSession = d.isLocalSSHSession
 	d.projectAgents.messages.started = d.startedAgent
+	d.projectAgents.messages.linkHolds = d.messageLinkHolds
 	return d
 }
 
@@ -633,7 +634,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		cancel()
 		d.links.closeAndWait()
 	}()
-	d.restoreLinkAsks()
+	d.resumeLinks()
 	d.cleanLegacyInstalls()
 	pluginsDone := d.startPlugins(ctx, dir)
 	d.startCustomActions(ctx)

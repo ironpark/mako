@@ -1344,6 +1344,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	// ACP agents that connect to Mako's built-in MCP during session/new do not
 	// deadlock on peer.ready.
 	d.sessions.add(s)
+	d.showLinkAsks(s)
 	peer := d.projectAgents.activate(s)
 	l.peer = peer
 

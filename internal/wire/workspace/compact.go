@@ -78,7 +78,9 @@ func Compact(st *protocol.WorkspaceState, physNow int64) (changed bool) {
 	changed = c.set(st.GetPinnedSessions(), nil) || changed
 	changed = c.set(st.GetArchivedProjects(), gone(scopeSection(st))) || changed
 	changed = c.set(st.GetArchivedSessions(), nil) || changed
-	changed = c.set(st.GetAgentLinks(), nil) || changed
+	// What was taken back of agent_links stays, however old: a node long away
+	// would otherwise bring back what the user took from agents. There is one
+	// entry for each pair of projects they ever allowed.
 	for key, l := range st.GetLayouts() {
 		space, _, scoped := strings.Cut(key, "|")
 		if (l.GetDeleted() || scoped && deletedSpace(st, space)) && crdt.Expired(hlc(l.GetClock()), physNow) {

@@ -789,7 +789,7 @@ approval.
 
 An agent's messages to another project (kind `project_message`, revision 114)
 have the project's name as `detail`, and as `input` `{"project",
-"from_project", "messages": [{"to", "name", "text"}]}`, a long text cut short.
+"from_project", "messages": [{"to", "name", "text"}]}`, each text whole.
 `allow` lets the session write to that project, and `allow` with the option
 `always` the agents of both projects to each other; `deny` takes a `message`.
 `terminal` is refused. The approval gets another `id` with each message that

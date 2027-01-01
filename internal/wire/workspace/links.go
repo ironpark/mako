@@ -21,6 +21,13 @@ func MessageLink(a, b string) string {
 	return messageLinkPrefix + min(a, b) + "\x00" + max(a, b)
 }
 
+// IsLink reports whether key is one of agent_links that this build makes.
+func IsLink(key string) bool {
+	pair, ok := strings.CutPrefix(key, messageLinkPrefix)
+	a, b, two := strings.Cut(pair, "\x00")
+	return ok && two && a != "" && a < b && !strings.Contains(b, "\x00")
+}
+
 // MessageLinks are the pairs of projects whose agents may message each other,
 // in order.
 func MessageLinks(st *protocol.WorkspaceState) [][2]string {

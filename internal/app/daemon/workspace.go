@@ -281,13 +281,6 @@ func (w *workspaces) noteReopened(id string) {
 	delete(w.deleted, id)
 }
 
-// now is a stamp of this node's later than any the state holds.
-func (w *workspaces) now() crdt.HLC {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.clock.Now(physNow())
-}
-
 // unarchiveDeleted takes the sessions deleted here out of st's archive, and
 // reports whether there were any.
 func (w *workspaces) unarchiveDeleted(st *protocol.WorkspaceState, now int64) (changed bool) {

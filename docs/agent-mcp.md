@@ -444,8 +444,8 @@ on.
 The first message to a project is held. `send_message` returns at once with
 `state: "pending_approval"` and the `approval_id` of a card on the sender's
 session, which shows whom the message is for and what it says. Whatever else
-the session sends to that project meanwhile, up to 16 messages, joins the
-card. The user answers on the desktop or on Android:
+the session sends to that project meanwhile joins the card, up to 16 messages
+of 64 KiB together, which the card shows in full. The user answers on the desktop or on Android:
 
 - **Allow for this session** lets this session write to that project's agents
   while it stays in the project it is in.
@@ -457,15 +457,18 @@ card. The user answers on the desktop or on Android:
 
 Either way of allowing sends what was held, and lets the other project's
 agents answer. The agent hears what became of its messages in a note. The card
-outlives the turn and the daemon, and is withdrawn when the session ends.
+outlives the turn and the daemon. While the session is stopped it is away, and
+it comes back as the session starts again; deleting the session withdraws it.
 
 A permission is for messages alone: an agent reads, watches and stops none of
 another project. Removing a pair in Settings also ends what the user allowed
 single sessions of the two projects, and withdraws the messages no agent has
-been given yet. One already handed to an agent stays with it.
+been given yet, which their recipient then finds in no inbox or history, and
+their sender with the state `withdrawn`. One already handed to an agent stays
+with it.
 
-A sandboxed agent writes only to agents no less confined than itself, and to
-the one that started it. It is told of no other project, and the user is not
+A sandboxed agent writes only to agents of its project no less confined than
+itself, and to the one that started it. It is told of no other project, and the user is not
 asked to let it out. So an agent outside a sandbox can write to a sandboxed one
 of another project, which then cannot answer.
 

@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/crdt"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -43,9 +44,6 @@ type agentMessageRecord struct {
 	// an agent's that the recipient had neither started nor written to, so
 	// that the user is not waiting on it through the recipient.
 	Unasked bool `json:"unasked,omitempty"`
-	// Linked says it went to another project by the user's permission
-	// (project_links.go), and is withdrawn with it.
-	Linked bool `json:"linked,omitempty"`
 }
 
 // in reports whether either end of the message is in project.
@@ -65,7 +63,17 @@ func (r agentMessageRecord) projectOf(id string) string {
 type messageEnds struct {
 	from, to string
 	fromName string // the sender's as the user knows it
-	linked   bool   // only the user's permission lets it through
+	// link is the user's permission a message goes by, nil where it needs none.
+	link *messageLink
+}
+
+// messageLink is the user's permission a message went to another project by
+// (project_links.go): the entry of the workspace for the pair of projects, and
+// when that was last taken back as the message was let through. Taken back
+// later, it takes with it what no agent has been given yet.
+type messageLink struct {
+	Key     string   `json:"key"`
+	Removed crdt.HLC `json:"removed,omitzero"`
 }
 
 type agentMessage struct {
@@ -87,6 +95,14 @@ type agentMessage struct {
 	State string `json:"state,omitempty"`
 	// ApprovalID is the card a message held for the user's answer waits on.
 	ApprovalID string `json:"approval_id,omitempty"`
+	// Link is the store's own, and not given out.
+	Link *messageLink `json:"link,omitempty"`
+}
+
+// given is msg as it is given out.
+func (msg agentMessage) given() agentMessage {
+	msg.Link = nil
+	return msg
 }
 
 // windowSender is who an event on an agent's block is from.
@@ -260,6 +276,12 @@ type agentMessages struct {
 	// started, when set, reports whether session parent started the agent of
 	// session id.
 	started func(parent, id string) bool
+	// linkHolds, when set, reports whether the user's permission a message went
+	// by holds still.
+	linkHolds func(messageLink) bool
+	// handing is, by session, the last of the messages being given to its agent
+	// (hand).
+	handing map[string]uint64
 	// added, if set, is told of each message left, outside the lock: the
 	// plugins subscribed to agents' messages hear of it.
 	added func(agentMessageRecord)
@@ -791,6 +813,7 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 		next.Version = agentMessageFileVersion
 		next.Next++
 		created = msg
+		created.Link = ends.link
 		created.ID, created.Created = next.Next, time.Now().UTC()
 		rec = agentMessageRecord{
 			Message:   created,
@@ -798,7 +821,6 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 			State:     "pending",
 			LocalOnly: localOnly,
 			Stamped:   true,
-			Linked:    ends.linked,
 			Unasked:   unasked && !slices.Contains(next.Contacts[to], msg.From),
 		}
 		if ends.to != ends.from {
@@ -812,7 +834,7 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 	if err != nil {
 		return agentMessage{}, agentMessageRecord{}, err
 	}
-	return created, rec, nil
+	return created.given(), rec, nil
 }
 
 func (m *agentMessages) remove(id string) error {
@@ -837,29 +859,98 @@ func (m *agentMessages) remove(id string) error {
 	})
 }
 
-// takeBack withdraws the messages no agent was given yet that gone names,
-// and reports how many there were. A message a hook replied with may be the
-// agent's already, and stays.
-func (m *agentMessages) takeBack(gone func(agentMessageRecord) bool) (n int, err error) {
-	err = m.mutate(func() (messageFile, bool, error) {
-		n = 0
-		next := m.copyLocked()
-		for i, r := range next.History {
-			offer, offered := next.Offers[r.Message.To]
-			if r.State != "pending" || offered && r.Message.ID <= offer.Through || !gone(r) {
+// holdsLocked reports whether the permission msg went by, if any, holds still.
+func (m *agentMessages) holdsLocked(msg agentMessage) bool {
+	return msg.Link == nil || m.linkHolds == nil || m.linkHolds(*msg.Link)
+}
+
+// waitingLocked is id's inbox as its agent may be given it: a message whose
+// permission was taken back is none of it, withdrawn yet or not.
+func (m *agentMessages) waitingLocked(id string) []agentMessage {
+	out := make([]agentMessage, 0, len(m.data.Inboxes[id]))
+	for _, msg := range m.data.Inboxes[id] {
+		if m.holdsLocked(msg) {
+			out = append(out, msg.given())
+		}
+	}
+	return out
+}
+
+// takeBack withdraws the messages whose permission was taken back, for good
+// once it returns. One that is being given to its agent, or that a hook of it
+// replied with, may be the agent's already, and stays.
+func (m *agentMessages) takeBack() error {
+	n := 0
+	err := m.mutate(func() (next messageFile, changed bool, err error) {
+		for to, inbox := range m.data.Inboxes {
+			mayHave := max(m.data.Offers[to].Through, m.handing[to])
+			var gone []uint64
+			for _, msg := range inbox {
+				if msg.ID > mayHave && !m.holdsLocked(msg) {
+					gone = append(gone, msg.ID)
+				}
+			}
+			if len(gone) == 0 {
 				continue
 			}
-			to := r.Message.To
-			inbox := slices.DeleteFunc(slices.Clone(next.Inboxes[to]), func(msg agentMessage) bool { return msg.ID == r.Message.ID })
-			if next.Inboxes[to] = inbox; len(inbox) == 0 {
-				delete(next.Inboxes, to)
+			if n += len(gone); !changed {
+				next, changed = m.copyLocked(), true
 			}
-			next.History[i].State = "withdrawn"
-			n++
+			next.withdraw(to, gone)
 		}
-		return next, n > 0, nil
+		return next, changed, nil
 	})
-	return n, err
+	if err != nil || n == 0 {
+		return err
+	}
+	return m.flush()
+}
+
+// withdraw takes the messages ids out of the inbox of session to. f is a copy
+// (copyLocked).
+func (f *messageFile) withdraw(to string, ids []uint64) {
+	kept := slices.DeleteFunc(slices.Clone(f.Inboxes[to]), func(msg agentMessage) bool { return slices.Contains(ids, msg.ID) })
+	if f.Inboxes[to] = kept; len(kept) == 0 {
+		delete(f.Inboxes, to)
+	}
+	for i := range f.History {
+		if r := &f.History[i]; r.Message.To == to && r.State == "pending" && slices.Contains(ids, r.Message.ID) {
+			r.State = "withdrawn"
+		}
+	}
+}
+
+// hand begins to give batch, the first of what waits for session id, to its
+// agent, and reports whether it is that still: a message taken back since it
+// was read is not given. Until handed, takeBack leaves the batch alone. The
+// caller holds the delivery of id's peer.
+func (m *agentMessages) hand(id string, batch []agentMessage) bool {
+	if err := m.takeBack(); err != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inbox := m.data.Inboxes[id]
+	if len(batch) == 0 || len(inbox) < len(batch) {
+		return false
+	}
+	for i, msg := range batch {
+		if inbox[i].ID != msg.ID || !m.holdsLocked(inbox[i]) {
+			return false
+		}
+	}
+	if m.handing == nil {
+		m.handing = map[string]uint64{}
+	}
+	m.handing[id] = batch[len(batch)-1].ID
+	return true
+}
+
+// handed ends hand.
+func (m *agentMessages) handed(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.handing, id)
 }
 
 func (m *agentMessages) ackMessages(id string, ack uint64) error {
@@ -919,7 +1010,7 @@ func (m *agentMessages) read(ctx context.Context, id string, after, ack uint64, 
 	for {
 		m.mu.Lock()
 		messages := make([]agentMessage, 0)
-		for _, msg := range m.data.Inboxes[id] {
+		for _, msg := range m.waitingLocked(id) {
 			if msg.ID > max(after, m.data.Offers[id].Through) {
 				messages = append(messages, msg)
 				if len(messages) == limit {
@@ -972,7 +1063,7 @@ func parseMessageStateFilter(raw string) (map[string]bool, error) {
 			continue
 		}
 		if !validMessageStates[tok] {
-			return nil, fmt.Errorf("invalid state %q (expected pending, delivered, uncertain, acknowledged, relayed, removed, or all)", tok)
+			return nil, fmt.Errorf("invalid state %q (expected pending, delivered, uncertain, acknowledged, relayed, removed, withdrawn, or all)", tok)
 		}
 		if out == nil {
 			out = make(map[string]bool)
@@ -1008,6 +1099,9 @@ func (m *agentMessages) readHistory(id string, after uint64, limit int, includeS
 		if len(states) > 0 && !states[rec.State] {
 			continue
 		}
+		if msg.To == id && (rec.State == "withdrawn" || rec.State == "pending" && !m.holdsLocked(msg)) {
+			continue // the agent was never given it, and is not now
+		}
 		candidates = append(candidates, rec)
 	}
 	m.mu.Unlock()
@@ -1022,7 +1116,7 @@ func (m *agentMessages) readHistory(id string, after uint64, limit int, includeS
 			hasMore = true
 			break
 		}
-		msg := rec.Message
+		msg := rec.Message.given()
 		msg.State = rec.State
 		messages = append(messages, msg)
 	}
@@ -1129,7 +1223,7 @@ func (m *agentMessages) pending(id string) ([]agentMessage, <-chan struct{}) {
 	if m.changed == nil {
 		m.changed = make(chan struct{})
 	}
-	return slices.Clone(m.data.Inboxes[id]), m.changed
+	return m.waitingLocked(id), m.changed
 }
 
 // delivered takes the messages through, typed into id's terminal, out of
