@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -140,29 +141,42 @@ func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // tabStrip is an underlined strip of tabs whose underline slides from the
-// tab it was under to the one picked, along motions kept in the form.
+// tab it was under to the one picked, along motions kept in the form. Tabs
+// that do not fit side by side take more rows, each but the last with a rule
+// under it, as the strip has, for the underline to sit on. The underline
+// slides along a row only: to a tab in another it goes at once.
 type tabStrip struct {
 	tabs   []ggui.Widget
 	active int
 	gap    float64
+	pad    float64 // at either side of the tabs, which the rules run across
 	x, w   *ggui.Motion
+	y      *ggui.Motion // at rest at the underline's row, to tell when it changes
 	line   color.Color
+	rule   color.Color // between rows
 
-	resolved color.Color
-	rects    []ggui.Rect
-	lineX    float64
-	lineW    float64
-	lineY    float64
+	resolved, ruled color.Color
+	ruleH           float64 // how thick a rule is, as the one under the strip
+
+	rects []ggui.Rect
+	rules []float64 // the tops of the rules between rows
+	lineX float64
+	lineW float64
+	lineY float64
 }
 
 func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.resolved = ggui.ResolveColor(s.line, env)
-	s.rects = s.rects[:0]
+	s.ruled = ggui.ResolveColor(s.rule, env)
+	s.ruleH = uitheme.Of(env).BorderWidth
+	s.rects, s.rules = s.rects[:0], s.rules[:0]
 	// Measure each label against the whole panel before choosing breaks.
 	// Aim for two balanced rows when a single row would hide later tabs.
+	room := c.Loosen()
+	room.MaxW = max(c.MaxW-2*s.pad, 0)
 	var total, height float64
 	for _, tab := range s.tabs {
-		size := ggui.MeasureWidget(tab, c.Loosen(), env)
+		size := ggui.MeasureWidget(tab, room, env)
 		s.rects = append(s.rects, ggui.Rct(ggui.Pt(0, 0), size))
 		total += size.W + s.gap
 		height = max(height, size.H)
@@ -171,33 +185,60 @@ func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for i := range s.rects {
 		r := &s.rects[i]
 		next := x + r.Size.W
-		if x > 0 && (next > c.MaxW || (y == 0 && total-s.gap > c.MaxW && x >= total/2)) {
+		if x > 0 && (next > room.MaxW || (y == 0 && total-s.gap > room.MaxW && x >= total/2)) {
 			x = 0
 			y += height
+			s.rules = append(s.rules, y)
+			y += s.ruleH
 		}
-		r.Origin = ggui.Pt(x, y+(height-r.Size.H)/2)
+		// A row's tabs end together, on its rule.
+		r.Origin = ggui.Pt(x, y+height-r.Size.H)
 		x += r.Size.W + s.gap
 		width = max(width, x-s.gap)
+	}
+	if len(s.rules) > 0 {
+		width = room.MaxW // the rules go from side to side
 	}
 	if s.active >= 0 && s.active < len(s.rects) {
 		at := s.rects[s.active]
 		s.lineY = at.Origin.Y + at.Size.H
-		s.lineX = s.x.Easing(ggui.EaseOut).LayoutTo(env, at.Origin.X, tabSlideFor)
-		s.lineW = s.w.Easing(ggui.EaseOut).LayoutTo(env, at.Size.W, tabSlideFor)
+		slide := tabSlideFor
+		if s.y.Target() != s.lineY {
+			slide = 0
+		}
+		s.y.LayoutTo(env, s.lineY, 0)
+		s.lineX = s.x.Easing(ggui.EaseOut).LayoutTo(env, at.Origin.X, slide)
+		s.lineW = s.w.Easing(ggui.EaseOut).LayoutTo(env, at.Size.W, slide)
 	} else {
+		s.y.LayoutTo(env, -1, 0)
 		s.lineW = 0
 	}
-	return c.Constrain(ggui.Sz(width, y+height))
+	return c.Constrain(ggui.Sz(width+2*s.pad, y+height))
 }
 
 func (s *tabStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for i := range s.rules {
+		dst.FillRect(s.ruleIn(r, i), s.ruled)
+	}
+	pad := min(s.pad, r.Size.W/2)
+	from := r.Origin.Add(ggui.Pt(pad, 0))
 	for i, t := range s.tabs {
 		at := s.rects[i]
-		dst.Paint(t, ggui.Rct(r.Origin.Add(at.Origin), at.Size))
+		dst.Paint(t, ggui.Rct(from.Add(at.Origin), at.Size))
 	}
 	if s.lineW > 0 {
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X+s.lineX, r.Origin.Y+s.lineY-2), ggui.Sz(s.lineW, 2)), s.resolved)
+		dst.FillRect(s.lineIn(r), s.resolved)
 	}
+}
+
+// ruleIn is the rule under row i, and lineIn the underline, of the strip in r.
+func (s *tabStrip) ruleIn(r ggui.Rect, i int) ggui.Rect {
+	return ggui.Rct(r.Origin.Add(ggui.Pt(0, s.rules[i])), ggui.Sz(r.Size.W, s.ruleH))
+}
+
+func (s *tabStrip) lineIn(r ggui.Rect) ggui.Rect {
+	pad := min(s.pad, r.Size.W/2)
+	return ggui.Rct(r.Origin.Add(ggui.Pt(pad+s.lineX, s.lineY-2)), ggui.Sz(s.lineW, 2))
 }
 
 // freshChildren is how many of n's children are new to the tree.

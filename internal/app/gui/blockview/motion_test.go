@@ -1,14 +1,17 @@
 package blockview
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -266,5 +269,108 @@ func TestAppearingSkipsLayerOnceFinished(t *testing.T) {
 	p.Draw(img)
 	if got := p.Layers(); got != 0 {
 		t.Fatalf("completed appear used %d layers, want 0", got)
+	}
+}
+
+// Tabs that do not fit on one row have a rule under each row but the last,
+// across the strip and within it, and the underline sits on its row's.
+func TestWrappedTabsSitOnRules(t *testing.T) {
+	const pad = 8.0
+	tab := func(h float64) ggui.Widget {
+		return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, h)) },
+			func(*ggui.Canvas, ggui.Rect) {})
+	}
+	for _, tc := range []struct {
+		width  float64
+		active int
+		rules  int
+		lineY  float64
+	}{
+		{width: 420, active: 1, rules: 0, lineY: 30},
+		{width: 200, active: 1, rules: 1, lineY: 30},
+		{width: 200, active: 3, rules: 1, lineY: 61},
+		{width: 110, active: 2, rules: 3, lineY: 92}, // a tab to a row
+	} {
+		t.Run(fmt.Sprintf("%v wide, tab %d", tc.width, tc.active), func(t *testing.T) {
+			// One is shorter than the rest, and sits on its rule all the same.
+			s := &tabStrip{tabs: []ggui.Widget{tab(30), tab(24), tab(30), tab(30)}, active: tc.active, gap: 2, pad: pad,
+				line: skin.AccentBright, rule: skin.Border, x: &ggui.Motion{}, w: &ggui.Motion{}, y: &ggui.Motion{}}
+			var in ggui.Rect
+			painted := make([]ggui.Rect, len(s.tabs))
+			for i, tab := range s.tabs {
+				s.tabs[i] = ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(tab, c, env) },
+					func(_ *ggui.Canvas, r ggui.Rect) { painted[i] = r })
+			}
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				return widget.Align(ggui.FromFuncs(s.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+					in = r
+					s.Paint(dst, r)
+				})).Top().Left()
+			}, ggui.Sz(tc.width, 200))
+			defer p.Close()
+			img := ggfx.NewImage(int(tc.width), 200)
+			defer img.Deallocate()
+			p.Draw(img)
+
+			if len(s.rules) != tc.rules || s.lineY != tc.lineY {
+				t.Fatalf("rules at %v, underline at %v; want %d and %v", s.rules, s.lineY, tc.rules, tc.lineY)
+			}
+			if tc.rules > 0 && in.Size.W != tc.width {
+				t.Fatalf("the strip is %v wide of %v", in.Size.W, tc.width)
+			}
+			for i := range s.rules {
+				if r := s.ruleIn(in, i); r.Intersect(in) != r || r.Size.W != in.Size.W || r.Size.H <= 0 {
+					t.Errorf("rule %d is %v, in a strip at %v", i, r, in)
+				}
+			}
+			at, line := painted[tc.active], s.lineIn(in)
+			if line.Origin.X != at.Origin.X || line.Size.W != at.Size.W || line.Origin.Y+line.Size.H != at.Origin.Y+at.Size.H {
+				t.Errorf("the underline is %v, its tab %v", line, at)
+			}
+			for i, at := range painted {
+				if at.Intersect(in) != at || at.Origin.X < in.Origin.X+pad {
+					t.Errorf("tab %d is %v, in a strip at %v", i, at, in)
+				}
+			}
+		})
+	}
+}
+
+// The underline slides to a tab in its row, and goes at once to one in
+// another, where it would come from under a tab it was never at.
+func TestTabUnderlineGoesToAnotherRowAtOnce(t *testing.T) {
+	tab := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 30)) },
+		func(*ggui.Canvas, ggui.Rect) {})
+	s := &tabStrip{tabs: []ggui.Widget{tab, tab, tab, tab}, gap: 2, line: skin.AccentBright, rule: skin.Border,
+		x: &ggui.Motion{}, w: &ggui.Motion{}, y: &ggui.Motion{}}
+	active := ggui.State(0)
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			s.active = signal.Get(active)
+			return ggui.FromFuncs(s.Layout, s.Paint)
+		})
+	}, ggui.Sz(200, 100))
+	t.Cleanup(p.Close)
+	p.Frame()
+	for _, step := range []struct {
+		to     int
+		slides bool
+	}{{1, true}, {2, false}, {3, true}, {0, false}, {-1, false}, {1, false}} {
+		p.Advance(tabSlideFor)
+		p.Frame()
+		p.Post(func() { signal.Set(active, step.to) })
+		p.Frame()
+		if step.to < 0 {
+			if s.lineW != 0 {
+				t.Errorf("with no active tab lineW = %v, want 0", s.lineW)
+			}
+			continue
+		}
+		if _, moving := s.x.At(ggui.FrameTime()); moving != step.slides {
+			t.Errorf("to tab %d the underline slides: %v, want %v", step.to, moving, step.slides)
+		}
+		if !step.slides && s.lineX != s.rects[step.to].Origin.X {
+			t.Errorf("at tab %d the underline starts at %v, want %v", step.to, s.lineX, s.rects[step.to].Origin.X)
+		}
 	}
 }
