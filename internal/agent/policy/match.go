@@ -186,7 +186,10 @@ func readCall(call Call) subjects {
 	s.ok = true
 	switch call.Kind {
 	case protocol.ToolShell:
-		line := strings.TrimSpace(str(in, "command"))
+		// Parse the raw command without trimming whitespace: leading/trailing
+		// newlines and whitespace can be syntactically significant (e.g. a
+		// trailing line continuation "a|\\\n" is a parse error, whereas "a|\\").
+		line := str(in, "command")
 		cmds, bare, simple := shellCommands(line)
 		s.allow, s.ok = cmds, simple
 		s.deny = slices.Concat(present(line), cmds, bare)

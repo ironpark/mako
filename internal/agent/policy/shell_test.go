@@ -401,3 +401,20 @@ func TestLongPipelinesAreReadOnce(t *testing.T) {
 		t.Fatal("the line took over 30s to read")
 	}
 }
+
+// Trailing whitespace can change shell syntax (e.g. a backslash-newline line
+// continuation leaves an incomplete pipeline that fails to parse). Allow rules
+// must evaluate the untrimmed command line so parse errors still fail closed.
+func TestAllowDoesNotApproveTrailingLineContinuationParseError(t *testing.T) {
+	allow := []Rule{rule("all", ActionAllow, "Bash", "*")}
+	for _, line := range []string{
+		"a|\\\n",
+		"a && \\\n",
+		"a || \\\n",
+		"a | \\\n\t",
+	} {
+		expect(t, allow, bash("claude", line), "")
+	}
+	// Normal commands with harmless surrounding whitespace still match allow.
+	expect(t, allow, bash("claude", "  git status\n"), ActionAllow)
+}
