@@ -749,7 +749,7 @@ func (d *Daemon) resumeLinks() {
 // answerLinkAsk settles the card r answers, of s. The user allows what it asks for,
 // the session more of it, or by linkAllowAlways the two projects, or declines,
 // with their reason.
-func (d *Daemon) answerLinkAsk(s sessionClearer, r *protocol.AnswerApproval) error {
+func (d *Daemon) answerLinkAsk(s *session.Session, r *protocol.AnswerApproval) error {
 	allow := r.GetDecision() == protocol.DecisionAllow
 	if !allow && r.GetDecision() != protocol.DecisionDeny {
 		return errors.New("what an agent does in another project is allowed or declined in Mako")
@@ -785,7 +785,7 @@ func (d *Daemon) answerLinkAsk(s sessionClearer, r *protocol.AnswerApproval) err
 
 // settleLinkAsk keeps the user's answer to the card id of s, and takes the card
 // away.
-func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option string) (linkAsk, error) {
+func (d *Daemon) settleLinkAsk(s *session.Session, id string, allow bool, option string) (linkAsk, error) {
 	d.links.asking.Lock()
 	defer d.links.asking.Unlock()
 	ask, ok := d.links.ask(id)
@@ -807,6 +807,17 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 			return linkAsk{}, errSandboxProject
 		}
 	}
+	ask, err := d.keepLinkAnswer(ask, allow, option)
+	if err != nil {
+		return linkAsk{}, err
+	}
+	s.ClearDetachedApproval(id)
+	return ask, nil
+}
+
+// keepLinkAnswer keeps the user's answer to ask, and what it allows. links.asking
+// is held.
+func (d *Daemon) keepLinkAnswer(ask linkAsk, allow bool, option string) (linkAsk, error) {
 	if allow && option == linkAllowAlways {
 		// The pair first: kept without the answer it is what the user wants
 		// still, and does what is held (allowHeld), while the other way round
@@ -821,7 +832,7 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 	// The answer and what it allows the session are kept together: of a card
 	// that stays, nothing is allowed.
 	if err := d.links.change(func(f *linksFile) error {
-		i := slices.IndexFunc(f.Asks, func(a linkAsk) bool { return a.ID == id })
+		i := slices.IndexFunc(f.Asks, func(a linkAsk) bool { return a.ID == ask.ID })
 		if i < 0 {
 			return errLinkAskGone // its session was deleted
 		}
@@ -837,7 +848,6 @@ func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow bool, option s
 	}); err != nil {
 		return linkAsk{}, err
 	}
-	s.ClearDetachedApproval(id)
 	return ask, nil
 }
 
@@ -847,12 +857,6 @@ func (a linkAsk) offers(option string) bool {
 		return option == linkAllowOnce || option == linkAllowSession || option == linkAllowAlways
 	}
 	return option == "" || option == linkAllowAlways
-}
-
-// sessionClearer is the session whose card is answered.
-type sessionClearer interface {
-	ID() string
-	ClearDetachedApproval(id string)
 }
 
 // passHeld does what ask held, now allowed, and tells the agent what became

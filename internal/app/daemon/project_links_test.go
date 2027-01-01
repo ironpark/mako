@@ -585,15 +585,11 @@ func allowAsked(d *Daemon, ask linkAsk, option string) error {
 	}); err != nil {
 		return err
 	}
-	if _, err := d.settleLinkAsk(cardOf(ask.Session), ask.ID, true, option); err != nil {
+	d.links.asking.Lock()
+	defer d.links.asking.Unlock()
+	if _, err := d.keepLinkAnswer(ask, true, option); err != nil {
 		return err
 	}
 	_, err := d.links.update(ask.ID, func(*linkAsk) bool { return false })
 	return err
 }
-
-// cardOf is a session by its ID alone.
-type cardOf string
-
-func (c cardOf) ID() string                 { return string(c) }
-func (cardOf) ClearDetachedApproval(string) {}
