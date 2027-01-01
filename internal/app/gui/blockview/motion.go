@@ -168,7 +168,7 @@ type tabStrip struct {
 func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.resolved = ggui.ResolveColor(s.line, env)
 	s.ruled = ggui.ResolveColor(s.rule, env)
-	s.ruleH = uitheme.From(env).BorderWidth
+	s.ruleH = uitheme.Of(env).BorderWidth
 	s.rects, s.rules = s.rects[:0], s.rules[:0]
 	// Measure each label against the whole panel before choosing breaks.
 	// Aim for two balanced rows when a single row would hide later tabs.
@@ -210,6 +210,7 @@ func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.lineX = s.x.Easing(ggui.EaseOut).LayoutTo(env, at.Origin.X, slide)
 		s.lineW = s.w.Easing(ggui.EaseOut).LayoutTo(env, at.Size.W, slide)
 	} else {
+		s.y.LayoutTo(env, -1, 0)
 		s.lineW = 0
 	}
 	return c.Constrain(ggui.Sz(width+2*s.pad, y+height))
@@ -219,7 +220,8 @@ func (s *tabStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i := range s.rules {
 		dst.FillRect(s.ruleIn(r, i), s.ruled)
 	}
-	from := r.Origin.Add(ggui.Pt(s.pad, 0))
+	pad := min(s.pad, r.Size.W/2)
+	from := r.Origin.Add(ggui.Pt(pad, 0))
 	for i, t := range s.tabs {
 		at := s.rects[i]
 		dst.Paint(t, ggui.Rct(from.Add(at.Origin), at.Size))
@@ -235,7 +237,8 @@ func (s *tabStrip) ruleIn(r ggui.Rect, i int) ggui.Rect {
 }
 
 func (s *tabStrip) lineIn(r ggui.Rect) ggui.Rect {
-	return ggui.Rct(r.Origin.Add(ggui.Pt(s.pad+s.lineX, s.lineY-2)), ggui.Sz(s.lineW, 2))
+	pad := min(s.pad, r.Size.W/2)
+	return ggui.Rct(r.Origin.Add(ggui.Pt(pad+s.lineX, s.lineY-2)), ggui.Sz(s.lineW, 2))
 }
 
 // freshChildren is how many of n's children are new to the tree.

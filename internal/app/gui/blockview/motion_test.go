@@ -355,11 +355,17 @@ func TestTabUnderlineGoesToAnotherRowAtOnce(t *testing.T) {
 	for _, step := range []struct {
 		to     int
 		slides bool
-	}{{1, true}, {2, false}, {3, true}, {0, false}} {
+	}{{1, true}, {2, false}, {3, true}, {0, false}, {-1, false}, {1, false}} {
 		p.Advance(tabSlideFor)
 		p.Frame()
 		p.Post(func() { signal.Set(active, step.to) })
 		p.Frame()
+		if step.to < 0 {
+			if s.lineW != 0 {
+				t.Errorf("with no active tab lineW = %v, want 0", s.lineW)
+			}
+			continue
+		}
 		if _, moving := s.x.At(ggui.FrameTime()); moving != step.slides {
 			t.Errorf("to tab %d the underline slides: %v, want %v", step.to, moving, step.slides)
 		}

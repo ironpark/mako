@@ -294,7 +294,12 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		return findUiNodeKindText(gitTree(), "text", "No stashes.") != nil
 	})
 	texts := map[string]float64{}
+	inspected := false
 	p.OnInspect(func(f *inspect.Frame) {
+		if inspected {
+			return
+		}
+		inspected = true
 		f.DescribeAll()
 		for _, n := range f.Nodes {
 			if n.Name == "Text" {
