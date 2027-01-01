@@ -48,6 +48,27 @@ func TestProjectMessageCardSaysWhatGoesWhere(t *testing.T) {
 	}
 }
 
+// What the user types of a card stays as another message joins it, which gives
+// the card another ID.
+func TestAReasonOutlivesAnotherMessage(t *testing.T) {
+	m, _, _ := metaPromptOfflineModel(t)
+	a := projectMessageApproval()
+	s := &protocol.SessionInfo{Id: "s", Agent: "claude", Approval: a}
+	signal.Set(m.inboxDenyState("s", approvalDraft(a)), "ask me fir")
+	joined := projectMessageApproval()
+	joined.Id = "ask-2"
+	s.Approval = joined
+	m.pruneInboxDrafts([]*protocol.SessionInfo{s})
+	if got := signal.Peek(m.inboxDenyState("s", approvalDraft(joined))); got != "ask me fir" {
+		t.Errorf("the reason reads %q", got)
+	}
+	s.Approval = nil
+	m.pruneInboxDrafts([]*protocol.SessionInfo{s})
+	if got := signal.Peek(m.inboxDenyState("s", approvalDraft(joined))); got != "" {
+		t.Errorf("a card answered leaves %q for the next", got)
+	}
+}
+
 func TestSettingsListTheLinkedProjects(t *testing.T) {
 	m, _, _ := metaPromptOfflineModel(t)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return agentLinksCard(m) }, ggui.Sz(640, 400))

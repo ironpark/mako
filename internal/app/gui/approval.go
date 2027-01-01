@@ -110,7 +110,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 		case a.GetKind() == protocol.ToolMetaPrompt:
 			return metaPromptApprovalCard(m, id, a)
 		case a.GetKind() == protocol.ToolProjectMessage:
-			return approvalFrame(widget.Column(projectMessageRows(m, id, a, ggui.State(""), "")...).Gap(10).Stretch())
+			return approvalFrame(widget.Column(projectMessageRows(m, id, a, m.inboxDenyState(id, approvalDraft(a)), "chat-deny:"+id+":"+approvalDraft(a))...).Gap(10).Stretch())
 		case a.GetKind() == protocol.ToolLayout:
 			head := widget.Row(
 				icon("layout-grid").Size(16).Color(skin.DotWaiting),

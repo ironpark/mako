@@ -316,7 +316,7 @@ func (o *overlayState) pruneInboxDrafts(sessions []*protocol.SessionInfo) {
 		}
 		liveSessions[s.GetId()] = true
 		if a := s.GetApproval(); a != nil {
-			liveApprovals[inboxDenyKey(s.GetId(), a.GetId())] = true
+			liveApprovals[inboxDenyKey(s.GetId(), approvalDraft(a))] = true
 		}
 	}
 	for k := range o.inboxDeny {

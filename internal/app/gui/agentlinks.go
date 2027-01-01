@@ -28,9 +28,13 @@ func (m *model) showAgentLinks(st *protocol.WorkspaceState) {
 // removeAgentLink has the agents of the two projects ask again. It is given
 // apart from the window's document, which has no part of the pairs.
 func (m *model) removeAgentLink(pair [2]string) {
+	gen := m.ws.gen
 	m.giveDaemon(&protocol.Workspace{State: &protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
 		shared.MessageLink(pair[0], pair[1]): {RemovedAt: &protocol.HLC{Logical: 1}},
 	}}}, func(ws *protocol.Workspace, err error) {
+		if gen != m.ws.gen {
+			return // an answer of the daemon the window left
+		}
 		if err != nil {
 			m.connErr(err)
 			return

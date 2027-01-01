@@ -34,6 +34,16 @@ func readProjectMessage(a *protocol.Approval) projectMessageRequest {
 	return r
 }
 
+// approvalDraft names a for what the user types of it: its ID, but for a
+// message to another project, whose card has another with each message that
+// joins it.
+func approvalDraft(a *protocol.Approval) string {
+	if a.GetKind() == protocol.ToolProjectMessage {
+		return a.GetKind() + ":" + a.GetDetail()
+	}
+	return a.GetId()
+}
+
 // reviewProjectMessage shows the card of session id whole: in Chat, or in
 // Needs You for an agent that has none.
 func (m *model) reviewProjectMessage(id string) {
@@ -47,18 +57,19 @@ func (m *model) reviewProjectMessage(id string) {
 // projectMessageRows are the card of an agent that writes to another project:
 // what it wrote, and how far the user lets it. The message goes on by Mako and
 // not the agent, so the terminal has no question to hand it to. key names the
-// field for the reason where several cards stand together.
+// field for the reason, which keeps its text as the card takes in another
+// message.
 func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.StateValue[string], key string) []ggui.Widget {
 	r := readProjectMessage(a)
 	allow := func(option string) func() {
 		return func() {
 			m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Option: option})
-			m.clearInboxDeny(id, a.GetId())
+			m.clearInboxDeny(id, approvalDraft(a))
 		}
 	}
 	deny := func() {
 		denyWith(m, id, a, signal.Peek(why))
-		m.clearInboxDeny(id, a.GetId())
+		m.clearInboxDeny(id, approvalDraft(a))
 	}
 	messages := make([]ggui.Widget, 0, len(r.Messages))
 	for _, msg := range r.Messages {
@@ -72,9 +83,7 @@ func projectMessageRows(m *model, id string, a *protocol.Approval, why *ggui.Sta
 		).Gap(4).Stretch())
 	}
 	reason := ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() })
-	if key != "" {
-		reason = reason.Key(key)
-	}
+	reason = reason.Key(key)
 	return []ggui.Widget{
 		widget.Row(
 			icon("send-horizontal").Size(16).Color(skin.DotWaiting),

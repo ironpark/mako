@@ -591,7 +591,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				).Gap(8).RunGap(8),
 			)
 		} else if a.GetKind() == protocol.ToolProjectMessage {
-			rows = append(rows, projectMessageRows(m, id, a, m.inboxDenyState(id, a.GetId()), "inbox-deny:"+id+":"+a.GetId())...)
+			rows = append(rows, projectMessageRows(m, id, a, m.inboxDenyState(id, approvalDraft(a)), "inbox-deny:"+id+":"+approvalDraft(a))...)
 		} else if a.GetKind() == protocol.ToolLayout {
 			rows = append(rows,
 				widget.Text(T("Allow this change of the window layout?")).Size(13).Weight(ggui.WeightMedium),

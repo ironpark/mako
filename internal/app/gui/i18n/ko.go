@@ -1543,6 +1543,7 @@ var catalogKo = gguii18n.Catalog{
 
 		// An agent that writes to one of another project.
 		"Message another project?":           "다른 프로젝트에 메시지를 보낼까요?",
+		"Asks to message project %s":         "%s 프로젝트에 메시지를 보내려고 합니다",
 		"Let this agent message project %s?": "이 에이전트가 %s 프로젝트에 메시지를 보내게 할까요?",
 		"To %s":                              "받는 에이전트: %s",
 		"Review":                             "검토",
