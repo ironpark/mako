@@ -134,6 +134,7 @@ func TestRenderCancellationDuringShutdownDoesNotKillPlugin(t *testing.T) {
 	// cancellation is never counted as consecutive plugin failures.
 	if err := p.do(context.Background(), func() error {
 		r.cancel()
+		<-r.m.ctx.Done() // Run ends it once it sees that
 		for i := 0; i < r.m.lim.Failures+2; i++ {
 			p.render("ui")
 			p.count(&p.renderFailures, "renders", context.Canceled)
