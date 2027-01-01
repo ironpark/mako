@@ -746,7 +746,9 @@ func providerKeyRow(m *model, meta providerMeta, p *protocol.ProviderInfo) ggui.
 				widget.Text(meta.Name).Size(13.5).Weight(ggui.WeightMedium),
 				pill(badgeText, badgeColor),
 			).Gap(8).Align(widget.AlignCenter),
-			muted(widget.Text(hint).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()),
+			// Whole, on more lines where the key's field leaves it little room:
+			// the variable's name is there to be copied.
+			muted(widget.Text(hint).Size(11.5).Font(ggui.DefaultMonoFont())),
 		).Gap(3).Stretch(),
 		control: widget.Row(controls...).Gap(8).Align(widget.AlignCenter),
 	})).Pad(14, 16)

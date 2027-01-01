@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/decision"
@@ -180,5 +181,32 @@ func TestTextModelLoadFailureRendersRetryCardInsteadOfEditableSave(t *testing.T)
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Save text model")); ok {
 		t.Fatalf("editable Save text model button must not be shown when GetTextModel failed:\n%s", sem)
+	}
+}
+
+// Beside a key's field in a 900px window, the line naming the provider's host
+// and variable goes on to more lines rather than being cut.
+func TestProviderKeyHintIsWhole(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	meta := providerMeta{ID: decision.ProviderOpenRouter, Name: "OpenRouter", Host: "openrouter.ai", EnvHint: "OPENROUTER_API_KEY"}
+	hint := meta.Host + " · " + meta.EnvHint
+	at := func(width float64) (rect ggui.Rect) {
+		p := ggui.ProbeBuilder(func() ggui.Widget { return providerKeyRow(m, meta, nil) }, ggui.Sz(width, 300))
+		defer p.Close()
+		p.OnInspect(func(f *inspect.Frame) {
+			f.DescribeAll()
+			for _, n := range f.Nodes {
+				if n.Name == "Text" && n.Label == hint {
+					rect = n.Rect
+				}
+			}
+		})
+		p.Frame()
+		return rect
+	}
+	wide, narrow := at(1200), at(555)
+	if wide.Size.H == 0 || narrow.Size.H < 1.5*wide.Size.H {
+		t.Fatalf("the hint is %v at 555px, and %v where it has room", narrow, wide)
 	}
 }
