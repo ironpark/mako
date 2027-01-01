@@ -279,14 +279,15 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
 }
 
 /** What an agent would start in another project: where, on what, and with which task. */
-internal data class HeldStart(val folder: String, val agent: String, val worktree: Boolean, val yolo: Boolean, val sandboxed: Boolean, val task: String)
+internal data class HeldStart(val folder: String, val agent: String, val name: String, val worktree: String?, val yolo: Boolean, val sandbox: String, val task: String)
 
 /** The start an approval holds, null when it cannot be read. */
 internal fun Approval.heldStart(): HeldStart? = runCatching {
     val o = JSONObject(input)
     HeldStart(
         o.getString("folder"), listOf("agent", "profile", "model", "effort").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
-        o.optBoolean("worktree"), o.optBoolean("yolo"), o.optString("sandbox").let { it.isNotEmpty() && it != "off" }, o.getString("task"),
+        o.optString("name"), listOf("branch", "base").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
+        o.optBoolean("yolo"), o.optString("sandbox").takeIf { it != "off" }.orEmpty(), o.getString("task"),
     )
 }.getOrNull()
 
@@ -302,11 +303,12 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
     var why by rememberSaveable(a.id) { mutableStateOf("") }
     WaitCard(s, stringResource(R.string.project_start_title, a.detail), onTerminal = null) {
         if (start != null) Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (start.name.isNotEmpty()) Text(start.name, style = MaterialTheme.typography.titleSmall)
             Text(start.agent, style = MaterialTheme.typography.labelMedium)
             Text(start.folder, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
-            if (start.worktree) Text(stringResource(R.string.project_start_worktree), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            if (start.worktree != null) Text(listOf(stringResource(R.string.project_start_worktree), start.worktree).filter { it.isNotEmpty() }.joinToString(": "), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
             if (start.yolo) Text(stringResource(R.string.project_start_yolo), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-            if (start.sandboxed) Text(stringResource(R.string.project_start_sandboxed), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            if (start.sandbox.isNotEmpty()) Text(stringResource(R.string.project_start_sandboxed) + ": " + start.sandbox, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
             Text(start.task, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
         }
         Text(
@@ -317,10 +319,14 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
             why, { why = it }, stringResource(R.string.deny_reason_hint), Modifier.padding(top = 8.dp), ground = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
         if (start != null) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (o in a.optionsList) MakoButton(
-                stringResource(if (o.id == "always") R.string.always else R.string.allow_session),
-                { onAnswer("allow", o.id, "") }, Modifier.weight(1f), weight = Weight.Tonal,
-            )
+            for (o in a.optionsList) {
+                val label = when (o.id) {
+                    "session" -> R.string.allow_session
+                    "always" -> R.string.always
+                    else -> continue // one this app does not know is not offered as another
+                }
+                MakoButton(stringResource(label), { onAnswer("allow", o.id, "") }, Modifier.weight(1f), weight = Weight.Tonal)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MakoButton(stringResource(R.string.deny), { onAnswer("deny", "", why.trim()) }, weight = Weight.Tonal)

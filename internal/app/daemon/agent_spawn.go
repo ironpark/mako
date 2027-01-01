@@ -409,7 +409,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, pn, rawNode, in)
 		}
 	}
-	plan, err := d.planSpawn(info, in)
+	plan, err := d.planSpawn(ctx, info, in)
 	if err != nil {
 		return agentSummary{}, err
 	}
@@ -446,14 +446,15 @@ type spawnLaunch struct {
 	Worktree bool   `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Base     string `json:"base,omitempty"`
-	// Command is a digest of what is run, which the user is not shown.
+	// Command is a digest of what is run and what it is given, which the user is
+	// not shown.
 	Command string `json:"command,omitempty"`
 }
 
 // planSpawn makes out where and how the agent in asks for starts, for the one
 // of session info: in its own project, or in another, which is for the user to
 // allow. It starts nothing.
-func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
+func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
 	var (
 		own       = d.projectScope(info)
 		sandboxed = d.sandboxed(info.GetId())
@@ -568,7 +569,13 @@ func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawn
 	if err != nil {
 		return spawnPlan{}, err
 	}
-	command, err := json.Marshal([]any{launch.Command, launch.Protocol, launch.ACP})
+	// The user is not asked for what would fail once they allow it.
+	if err := d.checkLaunch(pickingFolder(ctx), agentspec.Target(in.Agent, in.Profile), launch); err != nil {
+		return spawnPlan{}, err
+	}
+	command, err := json.Marshal([]any{
+		launch.Command, launch.Protocol, launch.ACP, launch.Env, launch.Permission, launch.ContextServers, d.projectDirs(plan.dir),
+	})
 	if err != nil {
 		return spawnPlan{}, err
 	}

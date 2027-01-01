@@ -37,10 +37,12 @@ type projectStartRequest struct {
 	Task     string `json:"task"`
 }
 
-func readProjectStart(a *protocol.Approval) projectStartRequest {
-	r := projectStartRequest{Project: a.GetDetail()}
-	_ = json.Unmarshal([]byte(a.GetInput()), &r)
-	return r
+// readProjectStart reads the card of a, and reports whether it says what would
+// run: one that does not can only be declined.
+func readProjectStart(a *protocol.Approval) (r projectStartRequest, ok bool) {
+	r.Project = a.GetDetail()
+	err := json.Unmarshal([]byte(a.GetInput()), &r)
+	return r, err == nil && r.Folder != "" && r.Agent != "" && r.Task != ""
 }
 
 // facts are what the user goes by, each with its caption.
@@ -54,10 +56,14 @@ func (r projectStartRequest) facts() [][2]string {
 		}
 		return strings.Join(kept, " · ")
 	}
-	out := [][2]string{
+	var out [][2]string
+	if r.Name != "" {
+		out = append(out, [2]string{T("Name"), r.Name})
+	}
+	out = append(out, [][2]string{
 		{T("Agent"), join(r.Agent, r.Profile, r.Model, r.Effort)},
 		{T("Folder"), r.Folder},
-	}
+	}...)
 	if r.Worktree {
 		out = append(out, [2]string{T("Worktree"), join(T("A new one"), r.Branch, r.Base)})
 	}
@@ -90,9 +96,16 @@ func outsideRows(m *model, id string, a *protocol.Approval, where string) []ggui
 // projectStartRows are the card of an agent that would start one in another
 // project: what runs there, on what, and how far the user lets it.
 func projectStartRows(m *model, id string, a *protocol.Approval, why *ggui.StateValue[string], key string) []ggui.Widget {
-	r := readProjectStart(a)
+	r, ok := readProjectStart(a)
 	allow, deny := outsideAnswers(m, id, a, why)
-	facts := make([]ggui.Widget, 0, 5)
+	head := outsideHead("bot", Tf("Let this agent start another in project %s?", r.Project))
+	if !ok {
+		return []ggui.Widget{
+			head, muted(widget.Text(T("Mako cannot read what it would start, so you can only deny it.")).Size(12.5)),
+			outsideDeny(m, why, key, deny),
+		}
+	}
+	facts := make([]ggui.Widget, 0, 6)
 	for _, f := range r.facts() {
 		facts = append(facts, widget.Row(
 			widget.Box(muted(widget.Text(f[0]).Size(12).NoWrap())).Width(84),
@@ -100,7 +113,7 @@ func projectStartRows(m *model, id string, a *protocol.Approval, why *ggui.State
 		).Gap(8))
 	}
 	return []ggui.Widget{
-		outsideHead("bot", Tf("Let this agent start another in project %s?", r.Project)),
+		head,
 		widget.Column(facts...).Gap(4).Stretch(),
 		widget.Box(widget.Scroll(toolBlock(r.Task, false))).MaxHeight(220),
 		muted(widget.Text(T("It works there on this task, and the agent that starts it can read, message and stop it.")).Size(12.5)),

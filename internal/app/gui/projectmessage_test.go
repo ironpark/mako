@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -71,7 +72,7 @@ func TestAReasonOutlivesAnotherMessage(t *testing.T) {
 
 func TestSettingsListTheLinkedProjects(t *testing.T) {
 	m, _, _ := metaPromptOfflineModel(t)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return agentLinksCards(m) }, ggui.Sz(640, 400))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Column(messageLinksCard(m), startLinksCard(m)) }, ggui.Sz(640, 400))
 	t.Cleanup(p.Close)
 	p.Frame()
 	title := T("Projects that message each other")

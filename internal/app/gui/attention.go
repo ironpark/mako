@@ -572,6 +572,11 @@ func (m *model) answerSelected(decision string) {
 		}
 		return
 	}
+	if a.GetKind() == protocol.ToolProjectStart && decision == protocol.DecisionAllow {
+		if _, ok := readProjectStart(a); !ok {
+			return
+		}
+	}
 	if reachesOutside(a) && decision == protocol.DecisionAllow && !signal.Untrack(func() bool { return m.chatOn(id) }) {
 		m.reviewOutside(id) // the bar over a terminal does not say what goes
 		return

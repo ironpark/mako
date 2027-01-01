@@ -78,23 +78,25 @@ func linkedProjectName(key string, defs projectDefsState, nodes []*protocol.Node
 	return Tf("%s on %s", name, node)
 }
 
-// agentLinksCards list the pairs, of messages and of starts, each away while
-// there are none.
-func agentLinksCards(m *model) ggui.Widget {
-	return widget.Column(
-		linkCard(m, m.settings.AgentLinks, "↔", shared.MessageLink,
-			func(a, b string) string { return Tf("Stop messages between %s and %s", a, b) },
-			func() ggui.Widget {
-				return row(T("Projects that message each other"),
-					T("Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two."), widget.EmptyBox())
-			}),
-		linkCard(m, m.settings.AgentStarts, "→", shared.StartLink,
-			func(a, b string) string { return Tf("Stop agents of %s from starting agents in %s", a, b) },
-			func() ggui.Widget {
-				return row(T("Projects that start agents in another"),
-					T("Agents of the first start agents in the second without asking. Removing a pair also ends what you allowed single sessions."), widget.EmptyBox())
-			}),
-	).Stretch()
+// messageLinksCard lists the pairs that message each other, away while there
+// are none.
+func messageLinksCard(m *model) ggui.Widget {
+	return linkCard(m, m.settings.AgentLinks, "↔", shared.MessageLink,
+		func(a, b string) string { return Tf("Stop messages between %s and %s", a, b) },
+		func() ggui.Widget {
+			return row(T("Projects that message each other"),
+				T("Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two."), widget.EmptyBox())
+		})
+}
+
+// startLinksCard is messageLinksCard for the pairs of starts.
+func startLinksCard(m *model) ggui.Widget {
+	return linkCard(m, m.settings.AgentStarts, "→", shared.StartLink,
+		func(a, b string) string { return Tf("Stop agents of %s from starting agents in %s", a, b) },
+		func() ggui.Widget {
+			return row(T("Projects that start agents in another"),
+				T("Agents of the first start agents in the second without asking. Removing a pair also ends what you allowed single sessions."), widget.EmptyBox())
+		})
 }
 
 // linkCard lists the pairs in of under head, each by arrow and with a button

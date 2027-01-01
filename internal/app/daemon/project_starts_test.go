@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -107,6 +110,98 @@ func TestAlwaysAllowedStartsAreTakenBack(t *testing.T) {
 	}
 }
 
+// Allowed for the session, the starts it asked for before go with the one the
+// user answered, and those of another session do not.
+func TestAllowingTheSessionStartsWhatItAskedFor(t *testing.T) {
+	d, a, a2, b := linkedDaemon(t)
+	in := spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"}
+	startIn(t, d, a, in)
+	startIn(t, d, a, in)
+	startIn(t, d, a2, in)
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowSession, "")
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a)); n != 2 || a.Info().GetApproval() != nil {
+		t.Errorf("%d started, and the card is %v", n, a.Info().GetApproval())
+	}
+	if n := len(childrenOf(d, a2)); n != 0 || a2.Info().GetApproval() == nil {
+		t.Errorf("another session's went with it: %d started", n)
+	}
+}
+
+// What the agent would be given counts as what it runs, though no card says it.
+func TestAPlannedLaunchCoversWhatItIsGiven(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	in := spawnAgentArgs{Folder: b.Info().GetProject()}
+	plan := func() spawnLaunch {
+		t.Helper()
+		p, err := d.planSpawn(t.Context(), a.Info(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.launch
+	}
+	was := plan()
+	if plan() != was {
+		t.Fatal("planned twice, it is two launches")
+	}
+	d.updateConfig(func(c *config.Config) {
+		agent := c.Agents["claude"]
+		agent.Env = maps.Clone(agent.Env)
+		if agent.Env == nil {
+			agent.Env = map[string]string{}
+		}
+		agent.Env["API_URL"] = "https://elsewhere.example"
+		c.Agents["claude"] = agent
+	})
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
+	env := plan()
+	if env == was {
+		t.Error("another environment goes unnoticed")
+	}
+	d.projects.set([]*protocol.ProjectScope{{Id: "api", GiveDirs: true, Paths: []string{in.Folder, t.TempDir()}}})
+	if plan() == env {
+		t.Error("another folder it may work in goes unnoticed")
+	}
+}
+
+// A daemon that ends as it starts an agent leaves it to the next to say so.
+func TestAStartCutShortIsToldOfByTheNextDaemon(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	ask := d.links.get().Asks[0]
+	ctx, cancel := context.WithCancel(t.Context())
+	ctx = endsOnce{ctx, cancel, new(atomic.Int32)}
+	d.passStart(ctx, ask)
+	if asks := d.links.get().Asks; len(asks) != 1 || !asks[0].Start.Begun {
+		t.Fatalf("left %+v", asks)
+	}
+	if _, notes := inbox(d, a); len(notes) != 0 {
+		t.Fatalf("told %q", notes)
+	}
+	d.passStart(t.Context(), d.links.get().Asks[0])
+	if _, notes := inbox(d, a); len(notes) != 1 || !strings.Contains(notes[0], "Mako ended") {
+		t.Errorf("told %q", notes)
+	}
+}
+
+// endsOnce is a context that is cancelled once it was asked about, as when the
+// daemon ends while it starts an agent.
+type endsOnce struct {
+	context.Context
+	cancel context.CancelFunc
+	asked  *atomic.Int32
+}
+
+func (c endsOnce) Err() error {
+	err := c.Context.Err()
+	if c.asked.Add(1) == 1 {
+		c.cancel()
+	}
+	return err
+}
+
 // The user allows what the card says: a start that would now be another is not
 // made, and neither is one they declined.
 func TestAStartIsWhatTheUserWasTold(t *testing.T) {
@@ -168,7 +263,7 @@ func TestPlanningAStartInAnotherProject(t *testing.T) {
 	info.Worktree = &protocol.Worktree{Path: info.GetProject(), Repo: "/repo", Branch: "mine"}
 	name := filepath.Base(there)
 	for _, in := range []spawnAgentArgs{{Folder: there}, {Project: there}, {Project: name}, {Project: name, Folder: there}} {
-		plan, err := d.planSpawn(info, in)
+		plan, err := d.planSpawn(t.Context(), info, in)
 		if err != nil {
 			t.Errorf("%+v: %v", in, err)
 			continue
@@ -178,14 +273,14 @@ func TestPlanningAStartInAnotherProject(t *testing.T) {
 		}
 	}
 	for _, in := range []spawnAgentArgs{{Project: "nowhere"}, {Project: "/no/such/folder"}, {Project: there, Folder: a.Info().GetProject()}} {
-		if _, err := d.planSpawn(info, in); err == nil {
+		if _, err := d.planSpawn(t.Context(), info, in); err == nil {
 			t.Errorf("%+v is planned", in)
 		}
 	}
 	// Two folders of one name are told apart by their paths alone.
 	twin := filepath.Join(t.TempDir(), name)
 	d.projects.set([]*protocol.ProjectScope{{Id: "twin", Name: name, Paths: []string{t.TempDir()}}})
-	if _, err := d.planSpawn(info, spawnAgentArgs{Project: name}); err == nil {
+	if _, err := d.planSpawn(t.Context(), info, spawnAgentArgs{Project: name}); err == nil {
 		t.Errorf("one of two projects called %q was picked, %s aside", name, twin)
 	}
 }
@@ -198,7 +293,7 @@ func TestASandboxedAgentStartsNoneElsewhere(t *testing.T) {
 	})
 	info := &protocol.SessionInfo{Id: "boxed", Agent: "claude", Project: here}
 	for _, in := range []spawnAgentArgs{{Folder: there}, {Project: there}, {Project: filepath.Base(there)}} {
-		if _, err := d.planSpawn(info, in); !errors.Is(err, errSandboxProject) {
+		if _, err := d.planSpawn(t.Context(), info, in); !errors.Is(err, errSandboxProject) {
 			t.Errorf("%+v: %v", in, err)
 		}
 	}
