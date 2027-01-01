@@ -265,10 +265,11 @@ func TestHoldDetachedApprovalSurvivesTurnBoundaries(t *testing.T) {
 	s.ReportStatus(protocol.AgentWorking, 10)
 	beforeAttn := pubOf(s).attention
 
-	done, ok := s.HoldDetachedApproval(&protocol.Approval{Id: "mp-1", Kind: protocol.ToolMetaPrompt})
-	if !ok || done == nil {
-		t.Fatal("HoldDetachedApproval failed")
+	held, err := s.HoldDetachedApproval(&protocol.Approval{Id: "mp-1", Kind: protocol.ToolMetaPrompt})
+	if err != nil {
+		t.Fatal(err)
 	}
+	done := held.Done
 	if statusOf(s) != protocol.AgentWorking {
 		t.Fatalf("status = %s, want working (detached approval must not force AgentWaiting)", statusOf(s))
 	}
