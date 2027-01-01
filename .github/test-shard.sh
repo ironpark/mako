@@ -87,7 +87,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.5.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.6.0 "$@"
   fi
 }
 
@@ -95,7 +95,7 @@ run_testimpact() {
   if command -v testimpact >/dev/null 2>&1; then
     testimpact "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testimpact@v0.5.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testimpact@v0.6.0 "$@"
   fi
 }
 
@@ -110,7 +110,7 @@ fi
 tia_mode="${TIA_MODE:-off}"
 tia_plan="${TIA_PLAN:-}"
 
-if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "impact" ]; then
+if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && { [ "$tia_mode" = "impact" ] || [ "$tia_mode" = "spot" ]; }; then
   args+=(-plan "$tia_plan")
   run_testfast "${args[@]}" "${pkgs[@]}"
   exit $?
