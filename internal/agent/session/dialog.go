@@ -41,11 +41,13 @@ func dialogID(c detect.Choice) string {
 }
 
 // readDialogLocked notes the dialog the screen shows while the agent waits
-// on one, and reports whether that changed.
+// on one, and reports whether that changed. It is noted beneath an approval
+// too, which dialogLocked tells before it: the screen is read only as it
+// changes, and it may not once the approval is answered.
 func (s *Session) readDialogLocked() bool {
 	w := s.screen
 	var d *protocol.ScreenDialog
-	if w.state == detect.Blocked && w.visible && s.approval == nil {
+	if w.state == detect.Blocked && w.visible {
 		if text, err := s.term.Terminal().PlainString(); err == nil {
 			// A question dialog the driver answers through AnswerQuestion
 			// has its own multi-question form; do not shadow it with a
@@ -63,9 +65,9 @@ func (s *Session) readDialogLocked() bool {
 }
 
 // dialogLocked is the dialog the agent waits on in its terminal, nil for
-// none.
+// none, and while an approval asks it.
 func (s *Session) dialogLocked() *protocol.ScreenDialog {
-	if s.screen == nil || s.state != protocol.StateRunning {
+	if s.screen == nil || s.approval != nil || s.state != protocol.StateRunning {
 		return nil
 	}
 	return s.screen.dialog

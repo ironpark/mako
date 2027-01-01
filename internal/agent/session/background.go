@@ -113,7 +113,7 @@ func (s *Session) ReportQuestion(callID string, seq int64) bool {
 	// A heartbeat that ran after the call may have come in before it. The
 	// end of the turn is what a late question must not reopen.
 	if s.state == protocol.StateExited || seq <= s.workEndedAt || (seq <= s.statusSeq && !protocol.AtWork(s.status)) ||
-		(s.approval != nil && !s.approvalDetached) {
+		s.approval != nil {
 		return false
 	}
 	s.question = openQuestion{open: true, callID: callID}

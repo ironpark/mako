@@ -195,6 +195,34 @@ func TestSaveMetaPromptDaemonWritesAtomicallyOnAllow(t *testing.T) {
 	}
 }
 
+// An agent that saves a prompt again before the user answered stands by the
+// latest: the user is asked that, and the earlier one is waited on no more.
+func TestSavingAMetaPromptAgainReplacesTheOneAsked(t *testing.T) {
+	l, _ := metaPromptDaemon(t)
+	first, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt})
+	if why != "" {
+		t.Fatal(why)
+	}
+	if _, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "other", Content: goodMetaPrompt}); why != "" {
+		t.Fatal(why)
+	}
+	later, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt + "\nAnd the tests.\n"})
+	if why != "" {
+		t.Fatal(why)
+	}
+	if l.d.metaPromptAsks.owns(first["approval_id"].(string)) {
+		t.Error("the earlier save is waited on still")
+	}
+	if a := waitMetaPromptApproval(t, l); !strings.HasPrefix(a.GetDetail(), "//other") {
+		t.Fatalf("the user is asked %s", a.GetDetail())
+	} else {
+		l.s.ClearDetachedApproval(a.GetId())
+	}
+	if a := waitMetaPromptApproval(t, l); a.GetId() != later["approval_id"] {
+		t.Errorf("the user is asked %s, not the latest", a.GetId())
+	}
+}
+
 func TestSaveMetaPromptWithNoWindow(t *testing.T) {
 	l, window := metaPromptDaemon(t)
 	window()

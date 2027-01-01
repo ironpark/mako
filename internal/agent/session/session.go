@@ -256,28 +256,28 @@ type Session struct {
 
 	// What the agent's hooks last reported, and the approval it waits
 	// for; guarded by mu.
-	status           protocol.AgentStatus
-	statusAt         time.Time
-	changed          chan struct{}
-	statusSeq        int64
-	workEndedAt      int64 // explicit terminal inactivity, for late work hooks
-	agentsWorking    bool
-	childHooks       map[string]childStatus
-	childLogs        []*protocol.SubAgent
-	tasks            []*protocol.BackgroundTask // its agent's in the background, as its log or bridge says
-	taskSource       taskSource                 // authoritative owner for tasks; guarded by mu
-	taskBridgeEpoch  uint64                     // monotonic epoch for bridge task ownership; guarded by mu
-	goal             *protocol.GoalStatus       // its agent's tracked goal, guarded by mu
-	approval         *protocol.Approval
-	approvalDone     chan struct{}
-	approvalDetached bool
-	approvalNumber   uint64
-	convTurns        uint64              // the turns ended before the conversation began
-	lastMessage      time.Time           // when the conversation last said something, as its log has it
-	given            []*given            // what the agent was told and its log lacks; see told.go
-	settled          []transcript.Prompt // those of its log that were in given
-	turn             uint64              // the turn the agent itself is on, as turnLocked names it
-	queuedAt         time.Time           // when the last of what its log says was queued was
+	status          protocol.AgentStatus
+	statusAt        time.Time
+	changed         chan struct{}
+	statusSeq       int64
+	workEndedAt     int64 // explicit terminal inactivity, for late work hooks
+	agentsWorking   bool
+	childHooks      map[string]childStatus
+	childLogs       []*protocol.SubAgent
+	tasks           []*protocol.BackgroundTask // its agent's in the background, as its log or bridge says
+	taskSource      taskSource                 // authoritative owner for tasks; guarded by mu
+	taskBridgeEpoch uint64                     // monotonic epoch for bridge task ownership; guarded by mu
+	goal            *protocol.GoalStatus       // its agent's tracked goal, guarded by mu
+	approval        *protocol.Approval         // what the agent waits on the user for
+	approvalDone    chan struct{}
+	detachedAsks    []*detachedAsk // those the agent works on beside, shown in turn while approval is nil
+	approvalNumber  uint64
+	convTurns       uint64              // the turns ended before the conversation began
+	lastMessage     time.Time           // when the conversation last said something, as its log has it
+	given           []*given            // what the agent was told and its log lacks; see told.go
+	settled         []transcript.Prompt // those of its log that were in given
+	turn            uint64              // the turn the agent itself is on, as turnLocked names it
+	queuedAt        time.Time           // when the last of what its log says was queued was
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
 	// of the agent's last start of a conversation, and endTold says the
@@ -535,7 +535,7 @@ func (s *Session) ExitHeadless(code int64) {
 		}
 		s.mu.Lock()
 		s.state = protocol.StateExited
-		s.clearApprovalLocked()
+		s.clearApprovalsLocked()
 		s.goal = nil
 		s.jobProgress = nil
 		s.fastModeSupported = false
@@ -642,7 +642,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		LastMessage:      protocol.Time(s.lastMessage),
 		Unlogged:         unlogged,
 		Turn:             s.turn,
-		Approval:         s.approval,
+		Approval:         s.shownApprovalLocked(s.pub.status),
 		Worktree:         s.spec.Worktree,
 		Tasks:            s.tasksLocked(),
 		Turns:            s.pub.turns,
@@ -1155,7 +1155,7 @@ func (s *Session) ReportToolStatus(status protocol.AgentStatus, seq int64) bool 
 }
 
 func (s *Session) reportToolLocked(status protocol.AgentStatus, seq int64) bool {
-	if (s.approval != nil && !s.approvalDetached) || (s.question.open && protocol.AtWork(status)) {
+	if s.approval != nil || (s.question.open && protocol.AtWork(status)) {
 		return false
 	}
 	return s.reportStatusLocked(status, seq)
@@ -1165,9 +1165,7 @@ func (s *Session) reportStatusLocked(status protocol.AgentStatus, seq int64) boo
 	if s.state == protocol.StateExited || seq <= s.statusSeq || (protocol.AtWork(status) && seq <= s.workEndedAt) {
 		return false
 	}
-	if !s.approvalDetached {
-		s.clearApprovalLocked()
-	}
+	s.clearApprovalLocked()
 	// The log and Stop hook can report the same completion. Renew work
 	// evidence, but keep one completion timestamp for attention and alerts.
 	if s.status != status || status != protocol.AgentDone {
@@ -1430,8 +1428,8 @@ func (s *Session) HoldApproval(a *protocol.Approval) (seq int64, done <-chan str
 }
 
 // HoldFreeApproval is HoldApproval for an approval that waits its turn
-// rather than replace another: while one is held it holds nothing and
-// reports busy, for the caller to wait on Changed and try again.
+// rather than replace another: while the agent waits on one it holds nothing
+// and reports busy, for the caller to wait on Changed and try again.
 func (s *Session) HoldFreeApproval(a *protocol.Approval) (seq int64, done <-chan struct{}, ok, busy bool) {
 	s.mu.Lock()
 	var event LifecycleEvent
@@ -1443,35 +1441,94 @@ func (s *Session) HoldFreeApproval(a *protocol.Approval) (seq int64, done <-chan
 	return seq, done, ok, false
 }
 
-// HoldDetachedApproval shows a non-blocking proposal approval (such as
-// save_meta_prompt or a layout change) without forcing the session into
-// AgentWaiting and without being cleared when the agent's turn finishes or
-// continues working. The card remains visible until ClearDetachedApproval(id),
-// a newer approval replaces it, or the session exits.
-func (s *Session) HoldDetachedApproval(a *protocol.Approval) (done <-chan struct{}, ok bool) {
-	s.mu.Lock()
-	var event LifecycleEvent
-	defer s.unlockLifecycle(&event)
-	if s.state == protocol.StateExited || a == nil {
-		return nil, false
-	}
-	if s.approval != nil && !s.approvalDetached {
-		return nil, false
-	}
-	s.clearApprovalLocked()
-	s.approvalDetached = true
-	event = s.setApprovalLocked(a)
-	return s.approvalDone, true
+// maxDetachedAsks bounds the detached approvals of a session, the one shown and
+// those that wait their turn.
+const maxDetachedAsks = 32
+
+// ErrExited refuses what only a running session does.
+var ErrExited = errors.New("the session has ended")
+
+// ErrDetachedAsksFull refuses a detached approval past maxDetachedAsks.
+var ErrDetachedAsksFull = fmt.Errorf("the user has yet to answer %d other requests of this session", maxDetachedAsks)
+
+// detachedAsk is an approval the agent does not wait for.
+type detachedAsk struct {
+	approval    *protocol.Approval
+	shown, done chan struct{}
+	announced   bool // shown is closed
 }
 
-// ClearDetachedApproval withdraws a detached proposal approval matching id
-// without altering the session's current agent status.
+// DetachedApproval tells what becomes of a detached approval: Shown is closed
+// once its turn comes and the user is asked it, and Done once it is withdrawn.
+type DetachedApproval struct {
+	Shown, Done <-chan struct{}
+}
+
+// HoldDetachedApproval asks the user a, such as save_meta_prompt or a layout
+// change, while the agent goes on: its status and its turns leave a alone. What
+// the agent waits on is shown before it, and several are shown in the order
+// they came, each until ClearDetachedApproval or the session's exit.
+func (s *Session) HoldDetachedApproval(a *protocol.Approval) (DetachedApproval, error) {
+	s.mu.Lock()
+	defer s.unlockLifecycle(nil)
+	switch {
+	case s.state == protocol.StateExited:
+		return DetachedApproval{}, ErrExited
+	case len(s.detachedAsks) >= maxDetachedAsks:
+		return DetachedApproval{}, ErrDetachedAsksFull
+	}
+	ask := &detachedAsk{approval: a, shown: make(chan struct{}), done: make(chan struct{})}
+	s.detachedAsks = append(s.detachedAsks, ask)
+	s.recomputeLocked(time.Now())
+	return DetachedApproval{Shown: ask.shown, Done: ask.done}, nil
+}
+
+// ClearDetachedApproval withdraws the detached approval of the ID, shown or
+// waiting its turn, without altering the session's current agent status.
 func (s *Session) ClearDetachedApproval(id string) {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	if s.approval != nil && s.approvalDetached && s.approval.GetId() == id {
-		s.clearApprovalLocked()
-		s.recomputeLocked(time.Now())
+	i := slices.IndexFunc(s.detachedAsks, func(ask *detachedAsk) bool { return ask.approval.GetId() == id })
+	if i < 0 {
+		return
+	}
+	close(s.detachedAsks[i].done)
+	s.detachedAsks = slices.Delete(s.detachedAsks, i, i+1)
+	s.recomputeLocked(time.Now())
+}
+
+// shownApprovalLocked is the approval the user is asked now, with the agent of
+// the status: the one it waits on, else the detached one whose turn it is.
+func (s *Session) shownApprovalLocked(status protocol.AgentStatus) *protocol.Approval {
+	if ask := s.shownDetachedLocked(status); ask != nil {
+		return ask.approval
+	}
+	return s.approval
+}
+
+// shownDetachedLocked is the first detached approval, unless the agent itself
+// waits on the user, in an approval or in its terminal: front-ends show an
+// approval in place of a question there, and take the agent to be at work
+// beside one.
+func (s *Session) shownDetachedLocked(status protocol.AgentStatus) *detachedAsk {
+	if len(s.detachedAsks) == 0 || s.approval != nil || s.question.open || status == protocol.AgentWaiting || s.dialogLocked() != nil {
+		return nil
+	}
+	return s.detachedAsks[0]
+}
+
+// announceDetachedLocked tells of the detached approval the user is asked now,
+// the first time its turn comes.
+func (s *Session) announceDetachedLocked() {
+	ask := s.shownDetachedLocked(s.pub.status)
+	if ask == nil || ask.announced {
+		return
+	}
+	ask.announced = true
+	close(ask.shown)
+	if event := s.approvalRequestedLocked(ask.approval); s.lifecycleWantedLocked(event.Kind) {
+		event.Session = s.infoLocked()
+		s.pendingLifecycle = append(s.pendingLifecycle, event)
 	}
 }
 
@@ -1482,12 +1539,16 @@ func (s *Session) setApprovalLocked(a *protocol.Approval) LifecycleEvent {
 	if a == nil {
 		return LifecycleEvent{}
 	}
-	id := s.approval.GetId()
+	return s.approvalRequestedLocked(a)
+}
+
+func (s *Session) approvalRequestedLocked(a *protocol.Approval) LifecycleEvent {
+	id := a.GetId()
 	if id == "" {
 		s.approvalNumber++
 		id = "request-" + strconv.FormatUint(s.approvalNumber, 10)
 	}
-	return LifecycleEvent{Kind: LifecycleApprovalRequested, ApprovalID: id, ApprovalTool: s.approval.GetTool()}
+	return LifecycleEvent{Kind: LifecycleApprovalRequested, ApprovalID: id, ApprovalTool: a.GetTool()}
 }
 
 func (s *Session) holdApprovalLocked(a *protocol.Approval, event *LifecycleEvent) (seq int64, done <-chan struct{}, ok bool) {
@@ -1542,11 +1603,19 @@ func (s *Session) Turns() uint64 {
 	return s.pub.turns
 }
 
-// clearApprovalLocked withdraws the approval held; the caller recomputes,
-// which announces it.
+// clearApprovalsLocked withdraws every approval, as the session exits.
+func (s *Session) clearApprovalsLocked() {
+	s.clearApprovalLocked()
+	for _, ask := range s.detachedAsks {
+		close(ask.done)
+	}
+	s.detachedAsks = nil
+}
+
+// clearApprovalLocked withdraws the approval the agent waits on; the caller
+// recomputes, which announces it.
 func (s *Session) clearApprovalLocked() {
 	s.approval = nil
-	s.approvalDetached = false
 	if s.approvalDone != nil {
 		close(s.approvalDone)
 		s.approvalDone = nil
@@ -2511,7 +2580,7 @@ func (s *Session) pump() {
 		closing := s.closing
 		if req == nil || closing {
 			s.state = protocol.StateExited
-			s.clearApprovalLocked()
+			s.clearApprovalsLocked()
 			s.goal = nil
 			s.jobProgress = nil
 			s.fastModeSupported = false
@@ -2544,7 +2613,7 @@ func (s *Session) pump() {
 			s.mu.Lock()
 			s.restarting = false
 			s.state = protocol.StateExited
-			s.clearApprovalLocked()
+			s.clearApprovalsLocked()
 			s.goal = nil
 			s.jobProgress = nil
 			s.fastModeSupported = false

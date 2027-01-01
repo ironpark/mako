@@ -99,15 +99,13 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 	}
 
 	now, after := d.layouts.clock()
-	var replaced <-chan struct{}
+	var held session.DetachedApproval
 	if !allowed {
-		d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
 		input := ""
 		if c.doc != nil {
 			input = indentInput(c.doc)
 		}
-		var ok bool
-		replaced, ok = s.HoldDetachedApproval(&protocol.Approval{
+		held, err = s.HoldDetachedApproval(&protocol.Approval{
 			Id:      id,
 			Tool:    c.tool,
 			Detail:  c.summary,
@@ -116,14 +114,14 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 			Kind:    protocol.ToolLayout,
 			Options: []*protocol.ApprovalOption{{Id: protocol.LayoutAllowSpace}, {Id: protocol.LayoutAllowAlways}},
 		})
-		if !ok {
+		if err != nil {
 			d.layouts.end(staged)
-			return layoutChangeOutcome{}, fmt.Errorf("the session cannot ask the user now")
+			return layoutChangeOutcome{}, err
 		}
 	} else {
 		d.layouts.setPhase(staged, protocol.LayoutKeep, now().Add(layoutKeepFor))
+		d.changes.fireWorkspace()
 	}
-	d.changes.fireWorkspace()
 
 	daemonDone := d.daemonDone()
 	go func() {
@@ -136,10 +134,14 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 
 		if !allowed {
 			tick := time.NewTicker(time.Second)
-			give := after(layoutAskFor)
+			shown, give := held.Shown, (<-chan time.Time)(nil)
 			approved := false
 			for !approved {
 				select {
+				case <-shown: // and with its card the window's bar, and its time
+					shown, give = nil, after(layoutAskFor)
+					d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
+					d.changes.fireWorkspace()
 				case a := <-staged.answers:
 					tick.Stop()
 					s.ClearDetachedApproval(id)
@@ -175,7 +177,7 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 				case <-give:
 					tick.Stop()
 					return
-				case <-replaced:
+				case <-held.Done:
 					tick.Stop()
 					return
 				case <-s.Done():

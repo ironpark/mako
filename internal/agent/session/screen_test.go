@@ -192,6 +192,27 @@ func TestKeyedQuestionSuppressesScreenDialog(t *testing.T) {
 	if s.screen.dialog == nil || len(s.screen.dialog.GetOptions()) != 2 {
 		t.Fatalf("expected ScreenDialog for agy permission prompt, got %+v", s.screen.dialog)
 	}
+
+	// The agent waits on that dialog, and not on a card beside its work.
+	if _, err := s.HoldDetachedApproval(&protocol.Approval{Id: "card"}); err != nil || s.Info().GetApproval() != nil || s.Info().GetDialog() == nil {
+		t.Fatalf("a detached card stands before the dialog: %v", s.Info())
+	}
+	// An approval over the dialog does not lose it, though the screen stays as
+	// it is, and so is not read again.
+	seq, _, _ := s.HoldApproval(&protocol.Approval{Id: "tool"})
+	s.readDialogLocked()
+	if s.Info().GetDialog() != nil || s.Info().GetApproval().GetId() != "tool" {
+		t.Fatalf("the approval does not stand before the dialog: %v", s.Info())
+	}
+	s.FinishApproval(seq, "tool", protocol.AgentWorking)
+	if s.Info().GetApproval() != nil || s.Info().GetDialog() == nil {
+		t.Fatalf("a card stands before the dialog the screen shows still: %v", s.Info())
+	}
+	s.screen.state = detect.Idle
+	s.readDialogLocked()
+	if s.Info().GetApproval().GetId() != "card" {
+		t.Fatal("the card did not come back once the dialog was gone")
+	}
 }
 
 func TestEncodeKeysEncodesSpace(t *testing.T) {
