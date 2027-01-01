@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 
 const maxAgentMessage = 32 << 10
 const maxAgentInbox = 256
-const maxAgentHistory = 200 // per project, independently of inbox acknowledgement
+const maxAgentHistory = 200 // per project at either end, independently of inbox acknowledgement
 const maxTotalAgentHistory = 500
 const maxAgentHistoryBytes = 512 << 10
 const maxAgentHistoryAge = 7 * 24 * time.Hour
@@ -30,23 +31,48 @@ const agentMessagesFlushDebounce = 150 * time.Millisecond
 const agentMessageFileVersion = 2
 
 type agentMessageRecord struct {
-	Message   agentMessage `json:"message"`
-	Project   string       `json:"project,omitempty"`
-	State     string       `json:"state"`
-	LocalOnly bool         `json:"local_only,omitempty"`
-	Stamped   bool         `json:"stamped,omitempty"`
+	Message agentMessage `json:"message"`
+	// Project is the project the message was sent in, and ToProject the
+	// recipient's when that is another: a lead and its team may be of two.
+	Project   string `json:"project,omitempty"`
+	ToProject string `json:"to_project,omitempty"`
+	State     string `json:"state"`
+	LocalOnly bool   `json:"local_only,omitempty"`
+	Stamped   bool   `json:"stamped,omitempty"`
 	// Unasked says the message was the sender's own word when it was left:
 	// an agent's that the recipient had neither started nor written to, so
 	// that the user is not waiting on it through the recipient.
 	Unasked bool `json:"unasked,omitempty"`
 }
 
+// in reports whether either end of the message is in project.
+func (r agentMessageRecord) in(project string) bool {
+	return r.Project == project || r.ToProject != "" && r.ToProject == project
+}
+
+// projectOf is the project of the message's end that session id is.
+func (r agentMessageRecord) projectOf(id string) string {
+	if r.Message.To == id {
+		return cmp.Or(r.ToProject, r.Project)
+	}
+	return r.Project
+}
+
+// messageEnds is the projects of a message's sender and recipient.
+type messageEnds struct {
+	from, to string
+	fromName string // the sender's as the user knows it
+}
+
 type agentMessage struct {
-	ID      uint64    `json:"id"`
-	From    string    `json:"from"`
-	To      string    `json:"to"`
-	Text    string    `json:"text"`
-	Created time.Time `json:"created_at"`
+	ID   uint64 `json:"id"`
+	From string `json:"from"`
+	// FromProject names the sender's project when the recipient is of
+	// another, as it was called when the message was sent.
+	FromProject string    `json:"from_project,omitempty"`
+	To          string    `json:"to"`
+	Text        string    `json:"text"`
+	Created     time.Time `json:"created_at"`
 	// Note is Mako's own word about the agent From, not one it sent.
 	Note bool `json:"note,omitempty"`
 	// Event is the user's action on a block the agent shows, from the
@@ -584,7 +610,8 @@ func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
 	return trimmed
 }
 
-// trimAgentHistoryAt bounds retained history by per-project count, global
+// trimAgentHistoryAt bounds retained history by per-project count, where a
+// message between two projects stays while either has room for it, global
 // count, settled text byte budget, and settled message age while NEVER
 // dropping pending records via age, global count, or byte caps (and never
 // touching delivery inboxes).
@@ -598,7 +625,8 @@ func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMes
 	settledBytes := 0
 	kept := make([]agentMessageRecord, 0, min(len(history), maxTotalAgentHistory))
 	for _, record := range slices.Backward(history) {
-		if counts[record.Project] >= maxAgentHistory {
+		from, to := record.Project, cmp.Or(record.ToProject, record.Project)
+		if counts[from] >= maxAgentHistory && counts[to] >= maxAgentHistory {
 			continue
 		}
 		if record.State != "pending" {
@@ -616,7 +644,10 @@ func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMes
 			settledKept++
 		}
 		kept = append(kept, record)
-		counts[record.Project]++
+		counts[from]++
+		if to != from {
+			counts[to]++
+		}
 		totalCount++
 	}
 	if len(kept) == len(history) {
@@ -627,12 +658,26 @@ func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMes
 }
 
 func (m *agentMessages) send(from, to, text, project string) (agentMessage, error) {
-	return m.add(agentMessage{From: from, To: to, Text: text}, project)
+	return m.sendBetween(from, to, text, messageEnds{from: project, to: project})
+}
+
+// sendBetween is send between agents whose projects may differ.
+func (m *agentMessages) sendBetween(from, to, text string, ends messageEnds) (agentMessage, error) {
+	msg := agentMessage{From: from, To: to, Text: text}
+	if ends.from != ends.to {
+		msg.FromProject = headingName(ends.fromName)
+	}
+	return m.addBetween(msg, ends)
 }
 
 // note leaves to a note about the agent from, as a message from it.
 func (m *agentMessages) note(from, to, text, project string) (agentMessage, error) {
-	return m.add(agentMessage{From: from, To: to, Text: text, Note: true}, project)
+	return m.noteBetween(from, to, text, messageEnds{from: project, to: project})
+}
+
+// noteBetween is note of an agent whose project may be another.
+func (m *agentMessages) noteBetween(from, to, text string, ends messageEnds) (agentMessage, error) {
+	return m.addBetween(agentMessage{From: from, To: to, Text: text, Note: true}, ends)
 }
 
 // event leaves to the user's action on one of its blocks, from the window.
@@ -712,14 +757,18 @@ func (m *agentMessages) received(id string, n uint64) (agentMessageRecord, bool)
 }
 
 func (m *agentMessages) add(msg agentMessage, project string) (agentMessage, error) {
-	created, rec, err := m.addLocked(msg, project)
+	return m.addBetween(msg, messageEnds{from: project, to: project})
+}
+
+func (m *agentMessages) addBetween(msg agentMessage, ends messageEnds) (agentMessage, error) {
+	created, rec, err := m.addLocked(msg, ends)
 	if err == nil && m.added != nil {
 		m.added(rec)
 	}
 	return created, err
 }
 
-func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessage, agentMessageRecord, error) {
+func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMessage, agentMessageRecord, error) {
 	localOnly := false
 	if m.isSSHSession != nil {
 		localOnly = m.isSSHSession(msg.From) || m.isSSHSession(msg.To)
@@ -739,11 +788,14 @@ func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessag
 		created.ID, created.Created = next.Next, time.Now().UTC()
 		rec = agentMessageRecord{
 			Message:   created,
-			Project:   project,
+			Project:   ends.from,
 			State:     "pending",
 			LocalOnly: localOnly,
 			Stamped:   true,
 			Unasked:   unasked && !slices.Contains(next.Contacts[to], msg.From),
+		}
+		if ends.to != ends.from {
+			rec.ToProject = ends.to
 		}
 		next.addContact(created)
 		next.Inboxes[to] = append(append([]agentMessage(nil), next.Inboxes[to]...), created)
@@ -973,17 +1025,20 @@ func (d *Daemon) readAgentMessages(ctx context.Context, peer *agentPeer, in read
 		callerProject := cleanPath(callerInfo.GetProject())
 		checked := make(map[string]bool)
 		allow := func(rec agentMessageRecord) bool {
-			if from, to := rec.Message.From, rec.Message.To; d.leadsHere(from, to) || d.leadsHere(to, from) {
-				return true // whatever the project of either is
-			}
-			if rec.Project == "" || rec.Project == callerScope || (callerProject != "" && cleanPath(rec.Project) == callerProject) {
+			// By the caller's own end: the other's may be of another project.
+			project := rec.projectOf(peer.id)
+			// An earlier build kept the sender's project alone.
+			if rec.ToProject == "" && rec.Message.To == peer.id && (d.leadsHere(peer.id, rec.Message.From) || d.leadsHere(rec.Message.From, peer.id)) {
 				return true
 			}
-			if ok, seen := checked[rec.Project]; seen {
+			if project == "" || project == callerScope || (callerProject != "" && cleanPath(project) == callerProject) {
+				return true
+			}
+			if ok, seen := checked[project]; seen {
 				return ok
 			}
-			ok := d.projectScope(&protocol.SessionInfo{Project: rec.Project}) == callerScope
-			checked[rec.Project] = ok
+			ok := d.projectScope(&protocol.SessionInfo{Project: project}) == callerScope
+			checked[project] = ok
 			return ok
 		}
 		messages, hasMore := d.projectAgents.messages.readHistory(peer.id, in.AfterID, in.Limit, in.IncludeSent, states, allow)
@@ -1020,7 +1075,7 @@ func (m *agentMessages) monitorFiltered(project string, members map[string]bool,
 	var messages []*protocol.AgentMessage
 	for _, record := range m.data.History {
 		msg := record.Message
-		if record.Project != project && !(record.Project == "" && (members[msg.From] || members[msg.To])) {
+		if !record.in(project) && !(record.Project == "" && (members[msg.From] || members[msg.To])) {
 			continue
 		}
 		if allow != nil && !allow(record) {

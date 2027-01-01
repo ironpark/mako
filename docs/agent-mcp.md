@@ -398,8 +398,8 @@ folders, the panel also lists the project's agents on other nodes; their
 messages show on the node of their recipient.
 
 A message is delivered by typing it into the recipient's terminal as a
-new prompt, headed with its ID and sender, once the recipient waits at its
-prompt: its own hooks say its turn is done or not yet begun, nothing is
+new prompt, headed with its ID and sender, and the sender's project when a
+lead and its team are of two, once the recipient waits at its prompt: its own hooks say its turn is done or not yet begun, nothing is
 asked of the user, and nobody has typed in its terminal for two seconds.
 It never interrupts a turn. Messages waiting together go as one prompt, and
 the next prompt waits until the agent has taken the last. A delivered

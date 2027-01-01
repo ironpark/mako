@@ -178,7 +178,11 @@ func (d *Daemon) agentPrompt(messages []agentMessage) string {
 			fmt.Fprintf(&b, "[Mako note %d about session %s, not from it.]\n%s", msg.ID, d.agentLabel(msg.From, &mesh), typable(msg.Text))
 			continue
 		}
-		fmt.Fprintf(&b, "[Mako message %d from session %s. Answer with send_message to %s if it asks for one.]\n%s", msg.ID, d.agentLabel(msg.From, &mesh), msg.From, typable(msg.Text))
+		sender := d.agentLabel(msg.From, &mesh)
+		if msg.FromProject != "" {
+			sender += " of project " + headingName(msg.FromProject)
+		}
+		fmt.Fprintf(&b, "[Mako message %d from session %s. Answer with send_message to %s if it asks for one.]\n%s", msg.ID, sender, msg.From, typable(msg.Text))
 	}
 	return b.String()
 }
@@ -225,6 +229,19 @@ func (d *Daemon) startedAgent(parent, id string) bool {
 	}
 	rc, ok := d.projectAgents.remoteChild(id) // its node's state may not say yet
 	return ok && rc.parentID == parent
+}
+
+// maxHeadingName bounds a name in the heading of a message, in bytes.
+const maxHeadingName = maxSessionName
+
+// headingName is name as it stands in the bracketed heading of a message: on
+// one line, clipped, and with no bracket that would end the heading.
+func headingName(name string) string {
+	name = strings.NewReplacer("[", "(", "]", ")").Replace(protocol.SanitizeTitleLine(name))
+	if len(name) > maxHeadingName {
+		name = strings.TrimSpace(strings.ToValidUTF8(name[:maxHeadingName-len("…")], "")) + "…"
+	}
+	return name
 }
 
 // typable is text without the control characters that would act as keys

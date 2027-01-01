@@ -364,6 +364,106 @@ func TestHistoryHasTheMessagesOfALeadOfAnotherProject(t *testing.T) {
 	}
 }
 
+// A message between two projects is in the panel of both, and in the history
+// of each agent once it is in no team, as its own end is of its project. The
+// recipient is told whose project it comes from.
+func TestAMessageBetweenProjectsIsOfBoth(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	folder := t.TempDir()
+	other := openClaude(t, d, folder)
+	setParent(t, d, other.ID(), lead.ID())
+	leads, joins := d.projectAgents.peer(lead.ID()), d.projectAgents.peer(other.ID())
+	if _, err := d.sendAgentMessage(t.Context(), joins, lead.ID(), "from the team"); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := d.sendAgentMessage(t.Context(), leads, other.ID(), "from the lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt := d.agentPrompt([]agentMessage{sent}); !strings.Contains(prompt, " of project "+d.projectName(lead.Info())+". ") {
+		t.Errorf("the recipient is not told of the sender's project: %s", prompt)
+	}
+	for _, path := range []string{lead.Info().GetProject(), folder} {
+		got, err := d.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var texts []string
+		for _, m := range got.GetMessages() {
+			if !m.GetNote() {
+				texts = append(texts, m.GetText())
+			}
+		}
+		if !slices.Equal(texts, []string{"from the team", "from the lead"}) {
+			t.Errorf("the panel of %s has %q", path, texts)
+		}
+	}
+	setParent(t, d, other.ID(), "")
+	for _, peer := range []*agentPeer{leads, joins} {
+		got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{IncludeSent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range got.Messages {
+			if !m.Note {
+				n++
+			}
+		}
+		if n != 2 {
+			t.Errorf("%s finds %d of its 2 messages", peer.id, n)
+		}
+	}
+	// One within a project is headed as before.
+	near := openClaude(t, d, folder)
+	msg, err := d.sendAgentMessage(t.Context(), joins, near.ID(), "hello")
+	if err != nil || msg.FromProject != "" {
+		t.Errorf("a message within a project: %+v, %v", msg, err)
+	}
+}
+
+// What Mako notes of an agent is of both its project and its lead's, and the
+// lead finds it once awake. A build that kept the sender's project alone left
+// messages that a team still reads.
+func TestALeadFindsNotesOfItsTeamElsewhere(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, t.TempDir())
+	setParent(t, d, other.ID(), lead.ID())
+	peer := d.projectAgents.peer(lead.ID())
+	scope, far := d.projectScope(lead.Info()), d.projectScope(other.Info())
+	if err := d.projectAgents.messages.mutate(func() (messageFile, bool, error) {
+		next := d.projectAgents.messages.copyLocked()
+		next.Next++
+		next.History = append(next.History, agentMessageRecord{
+			Message: agentMessage{ID: next.Next, From: other.ID(), To: lead.ID(), Text: "of an earlier build", Created: time.Now().UTC()}, Project: far, State: "delivered",
+		})
+		return next, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The lead is stopped while its team goes on.
+	d.sessions.remove(lead.ID())
+	d.noteParent(other.Info(), lead.ID(), "It waits on the user.")
+	d.sessions.add(lead)
+
+	got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{IncludeHistory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, m := range got.Messages {
+		texts = append(texts, m.Text)
+	}
+	if !slices.Contains(texts, "of an earlier build") || !slices.Contains(texts, "It waits on the user.") {
+		t.Errorf("the lead finds %q", texts)
+	}
+	for _, project := range []string{scope, far} {
+		if _, seen := d.projectAgents.messages.monitor(project, nil, 50); !slices.ContainsFunc(seen, func(m *protocol.AgentMessage) bool { return m.GetText() == "It waits on the user." }) {
+			t.Errorf("the panel of %s lacks the note", project)
+		}
+	}
+}
+
 // The user put an agent in a sandbox in the team of one outside it: that lead
 // did not start it, so what the agent writes would have it act out there.
 func TestJoiningATeamReachesNoFurtherOutOfTheSandbox(t *testing.T) {

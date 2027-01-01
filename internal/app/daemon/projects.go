@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -150,6 +152,21 @@ func (d *Daemon) projectForSession(info *protocol.SessionInfo) (*protocol.Projec
 // and the Agents panel know it: its sharedScope, else its folderScope.
 func (d *Daemon) projectScope(info *protocol.SessionInfo) string {
 	return cmp.Or(d.sharedScope(info), folderScope(info))
+}
+
+// projectName is what the user knows the project of session info by: the
+// name of its project of several folders, else its repository's or folder's.
+func (d *Daemon) projectName(info *protocol.SessionInfo) string {
+	if s, _ := d.projectForSession(info); s != nil {
+		return cmp.Or(s.GetName(), s.GetId())
+	}
+	if remote, ok := strings.CutPrefix(d.sharedScope(info), repoScopePrefix); ok {
+		return path.Base(remote)
+	}
+	if cmp.Or(info.GetWorktree().GetRepo(), info.GetProject()) == "" {
+		return "" // in no folder
+	}
+	return filepath.Base(folderScope(info))
 }
 
 // sharedScope is the scope of a session in a project that spans nodes:

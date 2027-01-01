@@ -121,10 +121,17 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
 		}
 	}
-	if _, err := d.projectTarget(scope, from, to); err != nil {
+	target, err := d.projectTarget(scope, from, to)
+	if err != nil {
 		return agentMessage{}, err
 	}
-	return d.projectAgents.messages.send(from, to, text, scope)
+	ends := messageEnds{from: scope, to: d.projectScope(target.Info())}
+	if ends.from != ends.to {
+		if sender, ok := d.storeSessions().Info(from, nil); ok {
+			ends.fromName = d.projectName(sender)
+		}
+	}
+	return d.projectAgents.messages.sendBetween(from, to, text, ends)
 }
 
 // remoteAgents are the sessions on other nodes whose agents are in scope,
@@ -248,7 +255,7 @@ func (d *Daemon) takeRelayedMessage(ctx context.Context, req *protocol.RelayAgen
 // keeps the sessions of other nodes once read, for the next.
 func (d *Daemon) agentLabel(id string, mesh *[]*protocol.SessionInfo) string {
 	if s, ok := d.sessions.get(id); ok {
-		if name := typable(s.Info().GetName()); name != "" {
+		if name := headingName(s.Info().GetName()); name != "" {
 			return fmt.Sprintf("%s (%s)", id, name)
 		}
 		return id
@@ -260,15 +267,15 @@ func (d *Daemon) agentLabel(id string, mesh *[]*protocol.SessionInfo) string {
 		if info.GetId() != id {
 			continue
 		}
-		on := typable(d.nodeName(info.GetNodeId()))
-		if name := typable(info.GetName()); name != "" {
+		on := headingName(d.nodeName(info.GetNodeId()))
+		if name := headingName(info.GetName()); name != "" {
 			return fmt.Sprintf("%s (%s, on %s)", id, name, on)
 		}
 		return fmt.Sprintf("%s (on %s)", id, on)
 	}
 	if rc, ok := d.projectAgents.remoteChild(id); ok && rc.info != nil {
-		on := typable(d.nodeName(rc.info.GetNodeId()))
-		if name := typable(rc.info.GetName()); name != "" {
+		on := headingName(d.nodeName(rc.info.GetNodeId()))
+		if name := headingName(rc.info.GetName()); name != "" {
 			return fmt.Sprintf("%s (%s, on %s)", id, name, on)
 		}
 		return fmt.Sprintf("%s (on %s)", id, on)
