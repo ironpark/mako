@@ -246,7 +246,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	}
 	defaultBody := widget.Stack(
 		swipe.slide(body(-1), body(0), body(1)),
-		widget.Padding(widget.Align(spaceDots(m)).Bottom(), 0, 0, 6, 0),
+		widget.Padding(widget.Align(spaceDots(m)).Bottom(), 0, 0, spaceDotsFoot, 0),
 	).Expand()
 	// Two fingers down over the pages pull the search of the chats out
 	// from above them.

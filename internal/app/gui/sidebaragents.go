@@ -444,7 +444,13 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 		return sp.color()
 	})
 	sc := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll)
-	body := surface.Widget(&agentListFade{child: sc, scroll: scroll, space: spaceCol, fade: agentListFadeHeight})
+	covered := ggui.Derived(func(ggui.Read) float64 {
+		if m.spaces().showsDots() {
+			return spaceDotsCover
+		}
+		return 0
+	})
+	body := surface.Widget(&agentListFade{child: sc, scroll: scroll, space: spaceCol, fade: agentListFadeHeight, covered: covered})
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
@@ -463,7 +469,11 @@ type agentListFade struct {
 	scroll *widget.ScrollController
 	space  ggui.Readable[color.Color]
 	fade   float64
+	// covered is how much of the foot the spaces' dots are drawn over, where
+	// the rows are gone altogether rather than seen between the dots.
+	covered ggui.Readable[float64]
 
+	solid  float64
 	opaque bool
 	gutter float64
 	bg     color.NRGBA
@@ -472,6 +482,10 @@ type agentListFade struct {
 func (f *agentListFade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	base := color.NRGBAModel.Convert(skin.Sidebar.Resolve(env)).(color.NRGBA)
 	f.opaque = base.A == 0xff
+	f.solid = 0
+	if f.covered != nil {
+		f.solid = signal.Get(f.covered)
+	}
 	style := env.ScrollStyle()
 	// skin.Scroll always supplies a non-nil scrollbar color (&content.ink), so
 	// its Gutter() always reserves this lane width.
@@ -495,7 +509,9 @@ func (f *agentListFade) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.Paint(f.child, r)
 			return
 		}
-		dst.FadeEdges(r, false, 0, trail, func(dst *ggui.Canvas) {
+		over := r
+		over.Size.H = max(r.Size.H-min(trail, f.solid), 0)
+		dst.Clip(over).FadeEdges(over, false, 0, max(trail-f.solid, 0), func(dst *ggui.Canvas) {
 			dst.Paint(f.child, r)
 		})
 		return
@@ -509,7 +525,14 @@ func (f *agentListFade) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	trail = min(trail, r.Size.H)
-	strip := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-trail), ggui.Sz(r.Size.W-f.gutter, trail))
+	solid := min(trail, f.solid)
+	if solid > 0 {
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-solid), ggui.Sz(r.Size.W-f.gutter, solid)), f.bg)
+	}
+	if trail <= solid {
+		return
+	}
+	strip := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-trail), ggui.Sz(r.Size.W-f.gutter, trail-solid))
 	clip := dst.Clip(strip)
 	if clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
 		return
@@ -1020,22 +1043,20 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if !compact {
 		titleText.Weight(ggui.WeightMedium)
 	}
-	head := []ggui.Widget{
-		widget.Expanded(foldedTeam(m, titleText, tag.Folded)),
-	}
+	line := &agentHead{title: foldedTeam(m, titleText, tag.Folded)}
 	if compact {
 		switch {
 		case tag.Where != "":
-			head = append(head, widget.Shrinkable(widget.Box(widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()).MaxWidth(90)))
+			line.tag = widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
 		case tag.Host != "" && !tag.Here:
-			head = append(head, widget.Shrinkable(widget.Box(widget.Row(
+			line.tag = widget.Row(
 				icon(osIcon(tag.OS)).Size(10).Color(skin.ExtraMuted),
 				widget.Shrinkable(widget.Text(tag.Host).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
-			).Gap(3).Align(widget.AlignCenter)).MaxWidth(90)))
+			).Gap(3).Align(widget.AlignCenter)
 		}
 	}
 	printed := ggui.Map(m.sessions.Printed, func(p map[string]time.Time) time.Time { return p[id] })
-	head = append(head, ggui.Reactive(func() ggui.Widget {
+	line.when = ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
 		if left := jobLeftText(m, id); left != nil {
 			return left
@@ -1045,16 +1066,17 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 			return widget.EmptyBox()
 		}
 		return widget.Text(ago(t)).Size(11).Color(skin.ExtraMuted).NoWrap()
-	}))
+	})
 	if key != "" {
-		head = append(head, agentKeyHint(key))
+		line.key = agentKeyHint(key)
 	}
+	var head ggui.Widget = surface.Widget(line)
 	ask := signal.Get(m.overlays.Renaming)
 	editing := ask.inRowOf("", id)
 	if editing {
-		head = []ggui.Widget{widget.Expanded(renameField(m, ask, compact))}
+		head = renameField(m, ask, compact)
 	}
-	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
+	lines := []ggui.Widget{head}
 	if !compact {
 		lines = append(lines, agentMeta(s, tag))
 	}
@@ -1098,6 +1120,96 @@ const (
 // so that what is before it, as the shortcut, stays put as they come and go.
 func rowEnd(end ggui.Widget, buttons int) ggui.Widget {
 	return widget.Box(widget.Row(end).Justify(widget.JustifyEnd).Align(widget.AlignCenter)).Width(rowButtonSize * float64(buttons))
+}
+
+// agentHead is the first line of an agent's row: its title, and at the end
+// its tag, when it last said something and its shortcut. On a line too narrow
+// for all of them the title keeps agentTitleMin, or its own width if less: the
+// tag gives way first, cut and then left out, then the time.
+type agentHead struct {
+	title          ggui.Widget
+	tag, when, key ggui.Widget // nil for none
+
+	parts []agentHeadPart
+}
+
+type agentHeadPart struct {
+	w ggui.Widget
+	r ggui.Rect // from the line's start
+}
+
+const (
+	agentTitleMin = 72.0
+	agentTagMin   = 32.0 // a tag cut shorter says nothing
+	agentTagMax   = 90.0
+	agentHeadGap  = 8.0
+)
+
+// agentHeadTaken is the room a part w wide takes with the gap before it.
+func agentHeadTaken(w float64) float64 { return pick(w > 0, w+agentHeadGap, 0) }
+
+// fitAgentHead divides a line between parts of these natural widths: the room
+// for the tag, 0 to leave it out, and whether the time is shown. The title has
+// the rest.
+func fitAgentHead(line, title, tag, when, key float64) (tagRoom float64, timed bool) {
+	left := line - agentHeadTaken(key) - min(title, agentTitleMin)
+	if left < agentHeadTaken(when) {
+		return 0, false
+	}
+	left -= agentHeadTaken(when)
+	full := min(tag, agentTagMax)
+	if room := min(full, left-agentHeadGap); room >= min(full, agentTagMin) {
+		return room, true
+	}
+	return 0, true
+}
+
+func (h *agentHead) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	free := ggui.Constraints{MaxW: math.Inf(1), MaxH: c.MaxH}
+	size := func(w ggui.Widget) ggui.Size {
+		if w == nil {
+			return ggui.Size{}
+		}
+		return ggui.MeasureWidget(w, free, env)
+	}
+	when, key, tag := size(h.when), size(h.key), size(h.tag)
+	tagW, timed := fitAgentHead(c.MaxW, size(h.title).W, tag.W, when.W, key.W)
+	if !timed {
+		when = ggui.Size{}
+	}
+	if tagW < tag.W {
+		tag = ggui.Size{}
+		if tagW > 0 {
+			tag = ggui.MeasureWidget(h.tag, ggui.Constraints{MaxW: tagW, MaxH: c.MaxH}, env)
+		}
+	}
+	left := c.MaxW
+	for _, s := range []ggui.Size{tag, when, key} {
+		left -= agentHeadTaken(s.W)
+	}
+	left = max(left, 0)
+	title := ggui.MeasureWidget(h.title, ggui.Constraints{MinW: left, MaxW: left, MaxH: c.MaxH}, env)
+
+	h.parts = h.parts[:0]
+	height := max(title.H, tag.H, when.H, key.H)
+	var x float64
+	put := func(w ggui.Widget, s ggui.Size) {
+		if s.W > 0 {
+			h.parts = append(h.parts, agentHeadPart{w, ggui.Rct(ggui.Pt(x, (height-s.H)/2), s)})
+			x += s.W + agentHeadGap
+		}
+	}
+	put(h.title, title)
+	put(h.tag, tag)
+	put(h.when, when)
+	put(h.key, key)
+	return c.Constrain(ggui.Sz(c.MaxW, height))
+}
+
+func (h *agentHead) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for _, p := range h.parts {
+		dst.Paint(p.w, ggui.Rct(r.Origin.Add(p.r.Origin), p.r.Size))
+	}
 }
 
 // agentKeyHint says in an agent's row the shortcut that goes to it.

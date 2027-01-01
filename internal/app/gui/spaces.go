@@ -336,6 +336,18 @@ func spaceSwitcher(m *model) ggui.Widget {
 	})
 }
 
+// spaceDotsFoot is how far the dots' buttons are above the foot of the
+// sidebar's agents, and spaceDotsCover how much of it the dots take: up to
+// just above the dots, which are in the middle of their buttons.
+const (
+	spaceDotsFoot  = 6.0
+	spaceDotsSide  = 22.0
+	spaceDotsCover = spaceDotsFoot + spaceDotsSide/2 + 7
+)
+
+// showsDots is whether there is more than one space to go between.
+func (p spaceSet) showsDots() bool { return len(p.Spaces) > p.firstSpace() }
+
 // spaceDots float at the foot of the sidebar's agents, outside the swipe
 // that moves them, while there is more than one space: a dot for each, the one shown drawn long and bright.
 func spaceDots(m *model) ggui.Widget {
@@ -349,6 +361,9 @@ func spaceDots(m *model) ggui.Widget {
 	list := ggui.Derived(func(read ggui.Read) dotList {
 		p := m.spaces()
 		l := dotList{First: p.firstSpace()}
+		if !p.showsDots() {
+			return l
+		}
 		for i := l.First; i <= len(p.Spaces); i++ {
 			sp, _ := p.spaceOf(i)
 			l.Names = append(l.Names, p.spaceName(i))
@@ -358,7 +373,7 @@ func spaceDots(m *model) ggui.Widget {
 	}).WithEqual(deepEqual)
 	current := ggui.Derived(func(read ggui.Read) int { return m.spaces().Space })
 	return ggui.View(list, func(l dotList) ggui.Widget {
-		if len(l.Names) <= 1 {
+		if len(l.Names) == 0 {
 			return widget.EmptyBox()
 		}
 		var dots []ggui.Widget
@@ -386,7 +401,7 @@ func spaceDot(current ggui.Readable[int], i int, c color.Color) ggui.Widget {
 				widget.EmptyBox().Size(w, 6).Radius(3).Fill(skin.Surface3),
 				widget.Opacity(widget.EmptyBox().Size(w, 6).Radius(3).Fill(lit), t),
 			)
-			return widget.Box(widget.Center(pill)).Size(22, 22)
+			return widget.Box(widget.Center(pill)).Size(spaceDotsSide, spaceDotsSide)
 		})
 	})
 }
