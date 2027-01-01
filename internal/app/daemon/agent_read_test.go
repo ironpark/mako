@@ -326,14 +326,16 @@ func TestGitRemoteSpoofingCannotJoinAnotherRepoScope(t *testing.T) {
 			}
 			for _, call := range []sdk.CallToolParams{
 				{Name: "read_agent", Arguments: readAgentArgs{SessionID: victim.ID()}},
-				{Name: "spawn_agent", Arguments: spawnAgentArgs{Folder: victimDir, Prompt: "escape"}},
 			} {
 				res, err := tc.cs.CallTool(t.Context(), &call)
 				if err == nil && !res.IsError {
 					t.Fatalf("spoofed session succeeded with %+v", call)
 				}
 			}
-			// To write there it needs the user, as from any other project.
+			// To start one there, or write there, it needs the user, as from any other project.
+			if child := callProjectTool[agentSummary](t, tc.cs, "spawn_agent", spawnAgentArgs{Folder: victimDir, Prompt: "escape"}); child.State != messageHeld || child.ID != "" {
+				t.Fatalf("spoofed session started an agent beside the victim: %+v", child)
+			}
 			if msg := callProjectTool[agentMessage](t, tc.cs, "send_message", sendMessageArgs{To: victim.ID(), Text: "spoofed"}); msg.State != messageHeld {
 				t.Fatalf("spoofed session wrote to the victim: %+v", msg)
 			}

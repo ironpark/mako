@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 )
 
 // LaunchCapabilities declares Codex's structured startup options.
@@ -37,6 +38,9 @@ func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []str
 	}
 	return opts.RequestArgs
 }
+
+// RunsUnasked implements agent.UnaskedDetector.
+func (*Agent) RunsUnasked(l agent.Launch) bool { return appserver.RunsUnasked(l.Command) }
 
 // WithYolo adds the CLI flag that bypasses approvals and sandboxing.
 func (*Agent) WithYolo(l *agent.Launch) {

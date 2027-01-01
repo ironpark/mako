@@ -1,6 +1,7 @@
 package appserver
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -128,6 +129,41 @@ type RemoteLaunchSplit struct {
 	ProfileInvalid bool   // true when -p / --profile had no value
 	SkipRemote     bool   // true for non-TUI subcommands, interactive pickers, or explicit --remote
 	ExternalRemote bool   // true specifically when the user's pre-rewrite command targeted an external --remote server
+}
+
+// RunsUnasked reports whether command has Codex act without asking: by an
+// approval policy that never does, or with full access (PermissionMode). What
+// its config.toml says is not looked at.
+func RunsUnasked(command []string) bool {
+	var approval, sandbox, configApproval, configSandbox string
+	for i := 1; i < len(command) && command[i] != "--"; i++ {
+		arg := command[i]
+		name, val, hasVal := strings.Cut(arg, "=")
+		if !strings.HasPrefix(arg, "--") && len(arg) > 2 && codexFlagTakesValue(arg[:2]) { // -anever
+			name, val, hasVal = arg[:2], strings.TrimPrefix(arg[2:], "="), true
+		}
+		if !hasVal && codexFlagTakesValue(name) && i+1 < len(command) && command[i+1] != "--" {
+			i++
+			val = command[i]
+		}
+		switch name {
+		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
+			return true
+		case "-a", "--ask-for-approval":
+			approval = val
+		case "-s", "--sandbox":
+			sandbox = val
+		case "-c", "--config":
+			if v, ok := parseStringConfig(val, "approval_policy"); ok {
+				configApproval = v
+			} else if v, ok := parseStringConfig(val, "sandbox_mode"); ok {
+				configSandbox = v
+			}
+		}
+	}
+	// A flag wins over the same setting given by -c.
+	approval, sandbox = cmp.Or(approval, configApproval), cmp.Or(sandbox, configSandbox)
+	return approval == "never" || PermissionMode(approval, sandbox, "") == "bypassPermissions"
 }
 
 // nonRemoteSubcommands are Codex subcommands that are not interactive TUI sessions.

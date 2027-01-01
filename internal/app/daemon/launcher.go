@@ -598,6 +598,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 	if st.pendingSetup != nil && st.checked.Sandbox() == "" {
 		d.worktreeHooks.startSetup(d, *st.pendingSetup)
 	}
+	d.passAllowed() // what it asked for, and was allowed while it did not run
 	if committedRec != nil && committedRec.Outbox.PendingHandoff != "" {
 		if d.deliverSessionNotice(d.ctx, s, committedRec.Outbox.PendingHandoff) {
 			d.log.Info("first prompt: given to the agent", "session", s.ID())
@@ -965,6 +966,9 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		return nil, err
 	}
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx, req.GetProject()); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}
@@ -1206,6 +1210,9 @@ func (l *acpLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 	}
 	mcpServers, cleanup := d.resolveACPMCPServers(ctx, &launch, id, st.parent)
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx, req.GetProject()); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}
@@ -1572,6 +1579,9 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
 	}
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx, req.GetProject()); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}

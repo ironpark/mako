@@ -267,6 +267,14 @@
     <string name="project_message_to">宛先: %1$s</string>
     <string name="project_message_to_on">宛先: %2$s の %1$s</string>
     <string name="project_message_note">相手のエージェントは返信できます。相手を読み取ったり、監視したり、停止したりはできません。「常に」を選ぶと、すべてのコンピューターで両プロジェクトの全エージェントが互いに送信できます。</string>
+    <string name="notice_project_start">%1$sが別のプロジェクトでエージェントを起動しようとしています</string>
+    <string name="project_start_title">このエージェントにプロジェクト %1$s での別のエージェントの起動を許可しますか？</string>
+    <string name="project_start_worktree">新しいワークツリーで実行</string>
+    <string name="project_start_yolo">確認なしで実行します</string>
+    <string name="project_start_sandboxed">サンドボックス内</string>
+    <string name="project_start_note">そこでこの作業を行い、起動したエージェントはそれを読み取り、メッセージを送り、停止できます。「常に」を選ぶと、すべてのコンピューターでこのプロジェクトの全エージェントがそこでエージェントを起動できます。</string>
+    <string name="project_start_unreadable">何が起動されるかを Mako が読み取れないため、拒否のみできます。</string>
+    <string name="allow_once">一度だけ許可</string>
     <string name="allow_session">このセッション</string>
     <string name="always_allow">%1$sを常に許可</string>
     <string name="allow_accept_edits">許可し、以後の編集を自動許可</string>

@@ -1,6 +1,8 @@
 package dev.ironpark.mako.ui
 
+import dev.ironpark.mako.v2.Approval
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ApprovalViewsTest {
@@ -42,5 +44,21 @@ class ApprovalViewsTest {
         )
         assertEquals(listOf("+a", " *** Delete File: y"), read("*** Begin Patch\n*** Add File: x\n+a\n*** Delete File: y\n*** End Patch"))
         assertEquals(listOf(" diff --git a/x b/y", " rename from x", " rename to y"), read("diff --git a/x b/y\nrename from x\nrename to y"))
+    }
+
+    private fun start(input: String) = Approval.newBuilder().setInput(input).build().heldStart()
+
+    @Test
+    fun aStartSaysWhatWouldRun() {
+        val got = start("""{"folder":"/src/api","agent":"claude","model":"opus","effort":null,"name":null,"sandbox":"off","task":"Review"}""")
+        assertEquals(HeldStart("/src/api", "claude · opus", "", null, false, "", "Review"), got)
+    }
+
+    @Test
+    fun aStartThatDoesNotSayWhatWouldRunIsNotRead() {
+        for (input in listOf(
+            "", "{", """{"agent":"claude","task":"Review"}""", """{"folder":"","agent":"claude","task":"Review"}""",
+            """{"folder":"/src","task":"Review"}""", """{"folder":"/src","agent":null,"task":"Review"}""", """{"folder":"/src","agent":"claude","task":null}""",
+        )) assertNull(input, start(input))
     }
 }

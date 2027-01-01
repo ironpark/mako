@@ -278,6 +278,62 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
     }
 }
 
+/** What an agent would start in another project: where, on what, and with which task. */
+internal data class HeldStart(val folder: String, val agent: String, val name: String, val worktree: String?, val yolo: Boolean, val sandbox: String, val task: String)
+
+/** The string at key, empty when there is none: optString says "null" for a null. */
+private fun JSONObject.text(key: String): String = opt(key) as? String ?: ""
+
+/** The start an approval holds, null when it does not say what would run, where and for what. */
+internal fun Approval.heldStart(): HeldStart? = runCatching {
+    val o = JSONObject(input)
+    for (key in listOf("folder", "agent", "task")) if (o.text(key).isEmpty()) return null
+    HeldStart(
+        o.getString("folder"), listOf("agent", "profile", "model", "effort").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
+        o.text("name"), listOf("branch", "base").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
+        o.optBoolean("yolo"), o.text("sandbox").takeIf { it != "off" }.orEmpty(), o.getString("task"),
+    )
+}.getOrNull()
+
+/**
+ * ProjectStartCard is an agent that one would start in another project, which
+ * Mako holds until you allow it: this once, for the session that asks, or for
+ * every agent of its project. One that cannot be read can only be denied.
+ */
+@Composable
+internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, option: String, message: String) -> Unit) {
+    val a = s.approval
+    val start = remember(a.input) { a.heldStart() }
+    var why by rememberSaveable(a.id) { mutableStateOf("") }
+    WaitCard(s, stringResource(R.string.project_start_title, a.detail), onTerminal = null) {
+        if (start != null) Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (start.name.isNotEmpty()) Text(start.name, style = MaterialTheme.typography.titleSmall)
+            Text(start.agent, style = MaterialTheme.typography.labelMedium)
+            Text(start.folder, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            if (start.worktree != null) Text(listOf(stringResource(R.string.project_start_worktree), start.worktree).filter { it.isNotEmpty() }.joinToString(": "), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            if (start.yolo) Text(stringResource(R.string.project_start_yolo), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+            if (start.sandbox.isNotEmpty()) Text(stringResource(R.string.project_start_sandboxed) + ": " + start.sandbox, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            Text(start.task, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(
+            stringResource(if (start != null) R.string.project_start_note else R.string.project_start_unreadable), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        MakoField(
+            why, { why = it }, stringResource(R.string.deny_reason_hint), Modifier.padding(top = 8.dp), ground = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        if (start != null) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Not by the approval's options, which are left out: an app that does not know this card would offer them.
+            MakoButton(stringResource(R.string.allow_session), { onAnswer("allow", "session", "") }, Modifier.weight(1f), weight = Weight.Tonal)
+            MakoButton(stringResource(R.string.always), { onAnswer("allow", "always", "") }, Modifier.weight(1f), weight = Weight.Tonal)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MakoButton(stringResource(R.string.deny), { onAnswer("deny", "", why.trim()) }, weight = Weight.Tonal)
+            if (start != null) MakoButton(stringResource(R.string.allow_once), { onAnswer("allow", "once", "") }, Modifier.weight(1f))
+        }
+    }
+}
+
 /**
  * PlanCard is a plan an agent puts to you, in brief: its first steps, to
  * approve into the first of the ways the agent offers to carry it out, or to

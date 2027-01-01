@@ -121,7 +121,7 @@ func isBatchSafeApproval(a *protocol.Approval) bool {
 		return false
 	}
 	switch a.GetKind() {
-	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage, protocol.ToolSecret:
+	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage, protocol.ToolProjectStart, protocol.ToolSecret:
 		return false
 	}
 	return true
@@ -590,8 +590,8 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 					ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 				).Gap(8).RunGap(8),
 			)
-		} else if a.GetKind() == protocol.ToolProjectMessage {
-			rows = append(rows, projectMessageRows(m, id, a, m.inboxDenyState(id, approvalDraft(a)), "inbox-deny:"+id+":"+approvalDraft(a))...)
+		} else if reachesOutside(a) {
+			rows = append(rows, outsideRows(m, id, a, "inbox-deny")...)
 		} else if a.GetKind() == protocol.ToolLayout {
 			rows = append(rows,
 				widget.Text(T("Allow this change of the window layout?")).Size(13).Weight(ggui.WeightMedium),

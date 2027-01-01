@@ -68,6 +68,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "agents", Heading: "Every agent", Title: "After", Hint: "Minutes at rest."},
 	{Section: "agents", Heading: "Every agent", Title: "Use isolated Mako home", Hint: ""},
 	{Section: "agents", Heading: "Every agent", Title: "Projects that message each other", Hint: "Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two."},
+	{Section: "agents", Heading: "Every agent", Title: "Projects that start agents in another", Hint: "Agents of the first start agents in the second without asking. Removing a pair also ends what you allowed single sessions."},
 	{Section: "instructions", Heading: "", Title: "Instruction files", Hint: "Markdown system prompt templates stored in ~/.mako/instructions and synced with trusted devices."},
 	{Section: "teams", Heading: "", Title: "Give each agent its own worktree", Hint: "So parallel edits never collide."},
 	{Section: "teams", Heading: "", Title: "New team", Hint: "Agents that start together, from a tab or with a new session."},

@@ -71,7 +71,7 @@ mako-msg inspect [--turns <n>] <session-id>             # read another agent: st
 ```
 
 - Sending to a stopped or exited session with `messaging: true` resumes it automatically. Listing or inspecting a session leaves it asleep.
-- A message to an agent of another project may come back with `"state": "pending_approval"`: Mako holds it and asks the user. Do not send it again or wait for it; you are told what the user answered.
+- A message to an agent of another project may come back with `"state": "pending_approval"`: Mako holds it and asks the user. Do not send it again or wait for it; you are told what the user answered. The same goes for `spawn_agent` with `project`, or a `folder` outside your project: nothing runs until the user allows it.
 - Prefer native push notifications and `watch_agent` over polling loops.
 - Use `mako-msg wait` in a background shell command only when you need event-driven waiting within a single turn.
 

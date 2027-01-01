@@ -2,8 +2,11 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -197,17 +200,7 @@ func (a *Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 			}
 		}
 	}
-	configDir := strings.TrimSpace(l.Env["CLAUDE_CONFIG_DIR"])
-	if configDir == "" {
-		home := l.Env["HOME"]
-		if home == "" {
-			home, _ = os.UserHomeDir()
-		}
-		if home != "" {
-			configDir = filepath.Join(home, ".claude")
-		}
-	}
-	if configDir != "" {
+	if configDir := configDir(l); configDir != "" {
 		if doc, ok := loadSettingsJSON(filepath.Join(configDir, "settings.json"), l.Env, l.Dir); ok {
 			if v, ok := doc["fastMode"].(bool); ok {
 				return v, true
@@ -215,6 +208,76 @@ func (a *Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 		}
 	}
 	return false, false
+}
+
+// configDir is the folder of the user's settings l goes by, "" for none.
+func configDir(l agent.Launch) string {
+	if dir := cmp.Or(strings.TrimSpace(l.Env["CLAUDE_CONFIG_DIR"]), strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))); dir != "" {
+		return dir
+	}
+	home := l.Env["HOME"]
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// settingsFiles are the project's and the user's settings.json l goes by, the
+// one that wins first.
+func settingsFiles(l agent.Launch) (files []string) {
+	if l.Dir != "" {
+		files = append(files,
+			filepath.Join(l.Dir, ".claude", "settings.local.json"),
+			filepath.Join(l.Dir, ".claude", "settings.json"),
+		)
+	}
+	if configDir := configDir(l); configDir != "" {
+		files = append(files, filepath.Join(configDir, "settings.json"))
+	}
+	return files
+}
+
+// RunsUnasked implements agent.UnaskedDetector: whether l starts in Bypass
+// Permissions mode, by its flags or else the settings it goes by.
+func (a *Agent) RunsUnasked(l agent.Launch) bool {
+	if len(l.Command) == 0 {
+		return false
+	}
+	args := l.Command[1:]
+	if a.hasBypassPermissions(l.Command, nil) {
+		return true
+	}
+	if a.hasFlag(args, "--permission-mode") {
+		return false
+	}
+	var sources []string
+	for _, span := range slices.Backward(a.scanSettingsSpans(args)) {
+		sources = append(sources, span.raw)
+	}
+	for _, source := range append(sources, settingsFiles(l)...) {
+		doc, _ := loadSettingsJSON(source, l.Env, l.Dir)
+		permissions, _ := doc["permissions"].(map[string]any)
+		if mode, ok := permissions["defaultMode"].(string); ok {
+			return strings.EqualFold(mode, "bypassPermissions")
+		}
+	}
+	return false
+}
+
+// hasFlag reports whether args give flag, alone or as flag=value.
+func (a *Agent) hasFlag(args []string, flag string) bool {
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		if args[i] == flag || strings.HasPrefix(args[i], flag+"=") {
+			return true
+		}
+		if slices.Contains(a.Values, args[i]) {
+			i++
+		}
+	}
+	return false
 }
 
 // DefaultModelEffort resolves Claude Code's effective default model and
@@ -282,27 +345,7 @@ func (a *Agent) DefaultModelEffort(l agent.Launch) (model, effort string) {
 		}
 	}
 	// 4. Project and user settings.json in Claude's precedence order.
-	var files []string
-	if l.Dir != "" {
-		files = append(files,
-			filepath.Join(l.Dir, ".claude", "settings.local.json"),
-			filepath.Join(l.Dir, ".claude", "settings.json"),
-		)
-	}
-	configDir := strings.TrimSpace(l.Env["CLAUDE_CONFIG_DIR"])
-	if configDir == "" {
-		home := l.Env["HOME"]
-		if home == "" {
-			home, _ = os.UserHomeDir()
-		}
-		if home != "" {
-			configDir = filepath.Join(home, ".claude")
-		}
-	}
-	if configDir != "" {
-		files = append(files, filepath.Join(configDir, "settings.json"))
-	}
-	for _, f := range files {
+	for _, f := range settingsFiles(l) {
 		doc, ok := loadSettingsJSON(f, l.Env, l.Dir)
 		if !ok {
 			continue
@@ -635,7 +678,7 @@ func loadSettingsJSONClassified(raw string, env map[string]string, workDir strin
 			p = filepath.Join(workDir, p)
 		}
 		var err error
-		body, err = os.ReadFile(p)
+		body, err = readSettings(p)
 		if err != nil {
 			return nil, "unreadable file"
 		}
@@ -648,6 +691,27 @@ func loadSettingsJSONClassified(raw string, env map[string]string, workDir strin
 		return nil, "invalid JSON object"
 	}
 	return doc, ""
+}
+
+// maxSettings is how much of a settings file is read: a project's may be anything.
+const maxSettings = 4 << 20
+
+func readSettings(path string) ([]byte, error) {
+	if fi, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxSettings+1))
+	if err == nil && len(body) > maxSettings {
+		err = errors.New("too large")
+	}
+	return body, err
 }
 
 // hookInput extends agent.HookInput with the fields of Claude's own events.

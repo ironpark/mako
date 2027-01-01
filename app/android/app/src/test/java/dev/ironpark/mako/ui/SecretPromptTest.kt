@@ -166,6 +166,7 @@ class SecretPromptTest {
         assertFalse(ApprovalReceiver.answersFromNotice("allow", "", KIND_SECRET))
         assertFalse(ApprovalReceiver.answersFromNotice("allow", "shell", KIND_SECRET))
         assertFalse(ApprovalReceiver.answersFromNotice("allow", "shell", KIND_PROJECT_MESSAGE))
+        assertFalse(ApprovalReceiver.answersFromNotice("allow", "shell", KIND_PROJECT_START))
         assertTrue(ApprovalReceiver.answersFromNotice("deny", KIND_SECRET, KIND_SECRET))
         assertTrue(ApprovalReceiver.answersFromNotice("allow", "shell", "shell"))
         assertTrue(ApprovalReceiver.answersFromNotice("allow", "", ""))

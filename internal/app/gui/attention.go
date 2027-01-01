@@ -304,6 +304,8 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		body = Tf("Asks for a secret: %s", readSecretRequest(s.GetApproval()).Name)
 	case s.GetApproval().GetKind() == protocol.ToolProjectMessage:
 		body = Tf("Asks to message project %s", s.GetApproval().GetDetail())
+	case s.GetApproval().GetKind() == protocol.ToolProjectStart:
+		body = Tf("Asks to start an agent in project %s", s.GetApproval().GetDetail())
 	case s.GetApproval() != nil:
 		body = Tf("Asks to run %s", strings.TrimSpace(s.GetApproval().GetTool()+" "+s.GetApproval().GetDetail()))
 	case usesProgramStatus(s):
@@ -570,8 +572,18 @@ func (m *model) answerSelected(decision string) {
 		}
 		return
 	}
-	if a.GetKind() == protocol.ToolProjectMessage && decision == protocol.DecisionAllow && !signal.Untrack(func() bool { return m.chatOn(id) }) {
-		m.reviewProjectMessage(id) // the bar over a terminal does not say what goes
+	if a.GetKind() == protocol.ToolProjectStart && decision == protocol.DecisionAllow {
+		if _, ok := readProjectStart(a); !ok {
+			return
+		}
+	}
+	outside := reachesOutside(a) && decision == protocol.DecisionAllow
+	if outside && !signal.Untrack(func() bool { return m.chatOn(id) }) {
+		m.reviewOutside(id) // the bar over a terminal does not say what goes
+		return
+	}
+	if outside && a.GetKind() == protocol.ToolProjectStart {
+		m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: decision, Option: linkAllowOnce})
 		return
 	}
 	m.decide(id, a, decision)()

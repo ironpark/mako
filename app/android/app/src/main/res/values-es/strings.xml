@@ -273,6 +273,14 @@
     <string name="project_message_to">Para %1$s</string>
     <string name="project_message_to_on">Para %1$s en %2$s</string>
     <string name="project_message_note">Los agentes de allí pueden responderle. No puede leerlos, observarlos ni detenerlos. «Siempre» permite que todos los agentes de los dos proyectos se escriban, en todos tus ordenadores.</string>
+    <string name="notice_project_start">%1$s quiere iniciar un agente en otro proyecto</string>
+    <string name="project_start_title">¿Permitir que este agente inicie otro en el proyecto %1$s?</string>
+    <string name="project_start_worktree">En un worktree nuevo</string>
+    <string name="project_start_yolo">Se ejecuta sin preguntarte</string>
+    <string name="project_start_sandboxed">En un sandbox</string>
+    <string name="project_start_note">Trabaja allí en esta tarea, y el agente que lo inicia puede leerlo, escribirle y detenerlo. «Siempre» permite que todos los agentes de este proyecto inicien agentes allí, en todos tus equipos.</string>
+    <string name="project_start_unreadable">Mako no puede leer qué se iniciaría, así que solo puedes denegarlo.</string>
+    <string name="allow_once">Permitir una vez</string>
     <string name="allow_session">Esta sesión</string>
     <string name="always_allow">Permitir siempre %1$s</string>
     <string name="allow_accept_edits">Permitir y aceptar ediciones desde ahora</string>

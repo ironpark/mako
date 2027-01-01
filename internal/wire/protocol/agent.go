@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionAgentProjects
+const Revision = RevisionProjectStarts
+
+// RevisionProjectStarts adds approvals of kind ToolProjectStart, and the pairs
+// of WorkspaceState.agent_links whose agents start agents in another project.
+const RevisionProjectStarts = 116
 
 // RevisionAgentProjects adds SessionInfo.agent_project, and
 // RelayAgentMessage.to_project and seen_removal: agents of different projects
@@ -731,6 +735,10 @@ const (
 	// ToolProjectMessage has an agent write to those of another project: the
 	// approval has the messages Mako holds until the user allows it.
 	ToolProjectMessage = "project_message"
+
+	// ToolProjectStart has an agent start one in another project: the approval
+	// has where and how, and nothing runs until the user allows it.
+	ToolProjectStart = "project_start"
 )
 
 // How a BackgroundTask ended, as BackgroundTask.status says.

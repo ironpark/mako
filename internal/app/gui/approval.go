@@ -109,8 +109,8 @@ func approvalCard(m *model, id string) ggui.Widget {
 			return planCard(m, id, a)
 		case a.GetKind() == protocol.ToolMetaPrompt:
 			return metaPromptApprovalCard(m, id, a)
-		case a.GetKind() == protocol.ToolProjectMessage:
-			return approvalFrame(widget.Column(projectMessageRows(m, id, a, m.inboxDenyState(id, approvalDraft(a)), "chat-deny:"+id+":"+approvalDraft(a))...).Gap(10).Stretch())
+		case reachesOutside(a):
+			return approvalFrame(widget.Column(outsideRows(m, id, a, "chat-deny")...).Gap(10).Stretch())
 		case a.GetKind() == protocol.ToolLayout:
 			head := widget.Row(
 				icon("layout-grid").Size(16).Color(skin.DotWaiting),
@@ -287,11 +287,14 @@ func approvalBar(m *model, id string) ggui.Widget {
 				ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 			}
 		}
-		if a.GetKind() == protocol.ToolProjectMessage {
-			// The messages are read before they go.
+		if reachesOutside(a) {
+			// What goes there is read before it does.
 			glyph, ask, what = "send-horizontal", T("Message another project?"), a.GetDetail()
+			if a.GetKind() == protocol.ToolProjectStart {
+				glyph, ask = "bot", T("Start an agent in another project?")
+			}
 			buttons = []ggui.Widget{
-				ui.Button(T("Review"), func(ggui.UI) { m.reviewProjectMessage(id) }).Outline(),
+				ui.Button(T("Review"), func(ggui.UI) { m.reviewOutside(id) }).Outline(),
 				ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 			}
 		}

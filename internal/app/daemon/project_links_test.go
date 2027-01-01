@@ -47,7 +47,7 @@ func writeTo(t *testing.T, d *Daemon, from, to *session.Session, text string) ag
 func answerCard(t *testing.T, d *Daemon, s *session.Session, decision, option, message string) {
 	t.Helper()
 	card := s.Info().GetApproval()
-	if card.GetKind() != protocol.ToolProjectMessage {
+	if kind := card.GetKind(); kind != protocol.ToolProjectMessage && kind != protocol.ToolProjectStart {
 		t.Fatalf("%s shows %v", s.ID(), card)
 	}
 	err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{SessionId: s.ID(), ApprovalId: card.GetId(), Decision: decision, Option: option, Message: message}, true)
@@ -473,6 +473,7 @@ func TestASandboxedAgentAsksForNoOtherProject(t *testing.T) {
 func FuzzLinkPermissions(f *testing.F) {
 	f.Add([]byte{0, 1, 12, 3, 24, 5})
 	f.Add([]byte{1, 0, 4, 3, 2, 13, 3, 25})
+	f.Add([]byte{128, 0, 130, 129, 2, 133, 144, 194})
 	f.Add([]byte{48, 13, 50}) // taken back on a node whose clock no other has set
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		sessions, projects := []string{"s0", "s1"}, []string{"p0", "p1", "p2"}
@@ -484,9 +485,25 @@ func FuzzLinkPermissions(f *testing.F) {
 				t.Fatal(err)
 			}
 		}
-		// The model: pairs allowed for good, and grants by node.
-		always := map[[2]string]bool{}
-		granted := [2]map[[3]string]bool{{}, {}}
+		// The model: pairs allowed for good, and grants by node. A pair to
+		// message is the same either way, one to start agents is not.
+		type pair struct {
+			start bool
+			a, b  string
+		}
+		type grant struct {
+			session string
+			start   bool
+			a, b    string
+		}
+		pairOf := func(start bool, a, b string) pair {
+			if start {
+				return pair{start, a, b}
+			}
+			return pair{start, min(a, b), max(a, b)}
+		}
+		always := map[pair]bool{}
+		granted := [2]map[grant]bool{{}, {}}
 		share := func() {
 			for i := range nodes {
 				if _, err := nodes[1-i].workspace.merge(nodes[i].workspace.shared()); err != nil {
@@ -496,33 +513,36 @@ func FuzzLinkPermissions(f *testing.F) {
 		}
 		for _, op := range ops[:min(len(ops), 24)] {
 			at := int(op/4) % 2
-			d, s := nodes[at], sessions[int(op/8)%2]
+			d, s, start := nodes[at], sessions[int(op/8)%2], op >= 128
 			from := int(op/16) % 3
 			a, b := projects[from], projects[(from+1+int(op/64)%2)%3]
-			pair := [2]string{min(a, b), max(a, b)}
 			ask := linkAsk{Session: s, Project: a, Other: b}
+			session := ""
+			if start {
+				ask.Start, session = &heldStart{}, linkAllowSession
+			}
 			switch op % 4 {
 			case 0:
-				if err := d.allowLink(ask, true); err != nil {
+				if err := allowAsked(d, ask, linkAllowAlways); err != nil {
 					t.Fatal(err)
 				}
-				always[pair] = true
+				always[pairOf(start, a, b)] = true
 			case 1:
-				if err := d.allowLink(ask, false); err != nil {
+				if err := allowAsked(d, ask, session); err != nil {
 					t.Fatal(err)
 				}
-				granted[at][[3]string{s, a, b}] = true
+				granted[at][grant{s, start, a, b}] = true
 			case 2:
 				edit := &protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
-					workspace.MessageLink(a, b): {RemovedAt: &protocol.HLC{Logical: 1}},
+					ask.key(): {RemovedAt: &protocol.HLC{Logical: 1}},
 				}}
 				if _, err := d.workspace.edit(edit); err != nil {
 					t.Fatal(err)
 				}
-				delete(always, pair)
+				delete(always, pairOf(start, a, b))
 				for i := range granted {
-					maps.DeleteFunc(granted[i], func(g [3]string, _ bool) bool {
-						return [2]string{min(g[1], g[2]), max(g[1], g[2])} == pair
+					maps.DeleteFunc(granted[i], func(g grant, _ bool) bool {
+						return pairOf(g.start, g.a, g.b) == pairOf(start, a, b)
 					})
 				}
 			case 3:
@@ -536,12 +556,16 @@ func FuzzLinkPermissions(f *testing.F) {
 							if a == b {
 								continue
 							}
-							want := always[[2]string{min(a, b), max(a, b)}] || granted[i][[3]string{s, a, b}]
+							want := always[pairOf(false, a, b)] || granted[i][grant{s, false, a, b}]
 							if got := d.linked(s, a, "other", b); got != want {
 								t.Fatalf("after %v node %d lets %s of %s write to %s: %v, want %v", ops, i, s, a, b, got, want)
 							}
 							if got := d.linked("other", b, s, a); got != want {
 								t.Fatalf("after %v node %d lets %s answer %s of %s: %v, want %v", ops, i, b, s, a, got, want)
+							}
+							want = always[pairOf(true, a, b)] || granted[i][grant{s, true, a, b}]
+							if got := d.mayStart(s, a, b); got != want {
+								t.Fatalf("after %v node %d lets %s of %s start agents in %s: %v, want %v", ops, i, s, a, b, got, want)
 							}
 						}
 					}
@@ -550,3 +574,26 @@ func FuzzLinkPermissions(f *testing.F) {
 		}
 	})
 }
+
+// allowAsked answers ask by option, as the user does on its card, and drops
+// what it held.
+func allowAsked(d *Daemon, ask linkAsk, option string) error {
+	ask.ID = approvalID()
+	if err := d.links.change(func(f *linksFile) error {
+		f.Asks = append(f.Asks, ask)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := d.settleLinkAsk(cardOf(ask.Session), ask.ID, true, option); err != nil {
+		return err
+	}
+	_, err := d.links.update(ask.ID, func(*linkAsk) bool { return false })
+	return err
+}
+
+// cardOf is a session by its ID alone.
+type cardOf string
+
+func (c cardOf) ID() string                 { return string(c) }
+func (cardOf) ClearDetachedApproval(string) {}

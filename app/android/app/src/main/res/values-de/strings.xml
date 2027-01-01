@@ -270,6 +270,14 @@
     <string name="project_message_to">An %1$s</string>
     <string name="project_message_to_on">An %1$s auf %2$s</string>
     <string name="project_message_note">Die Agenten dort können antworten. Er kann sie weder lesen noch beobachten oder stoppen. „Immer“ lässt alle Agenten beider Projekte einander schreiben, auf allen deinen Computern.</string>
+    <string name="notice_project_start">%1$s möchte einen Agenten in einem anderen Projekt starten</string>
+    <string name="project_start_title">Darf dieser Agent einen weiteren im Projekt %1$s starten?</string>
+    <string name="project_start_worktree">In einem neuen Worktree</string>
+    <string name="project_start_yolo">Läuft, ohne dich zu fragen</string>
+    <string name="project_start_sandboxed">In einer Sandbox</string>
+    <string name="project_start_note">Er arbeitet dort an dieser Aufgabe, und der startende Agent kann ihn lesen, ihm schreiben und ihn stoppen. „Immer“ lässt alle Agenten dieses Projekts dort Agenten starten, auf allen deinen Computern.</string>
+    <string name="project_start_unreadable">Mako kann nicht lesen, was gestartet würde. Du kannst es nur ablehnen.</string>
+    <string name="allow_once">Einmal erlauben</string>
     <string name="allow_session">Diese Sitzung</string>
     <string name="always_allow">%1$s immer erlauben</string>
     <string name="allow_accept_edits">Erlauben und Änderungen ab jetzt annehmen</string>

@@ -110,7 +110,9 @@ message WorkspaceState {
   map<string, ElementMeta> archived_projects = 12; // "section\x00root" -> set
   map<string, ElementMeta> archived_sessions = 13; // sessionID -> set
   // The pairs of projects whose agents the user lets message each other for
-  // good, "message\x00a\x00b" -> set. Written by a daemon as the user answers
-  // it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+  // good, "message\x00a\x00b" -> set, a before b, and those of which the agents
+  // of the first may start agents in the second, "start\x00from\x00to" (revision
+  // 116). Written by a daemon as the user answers it. A front-end's edit takes a
+  // pair back, by its removed_at, and adds none.
   map<string, ElementMeta> agent_links = 14;
 }

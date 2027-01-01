@@ -272,6 +272,14 @@
     <string name="project_message_to">To %1$s</string>
     <string name="project_message_to_on">To %1$s on %2$s</string>
     <string name="project_message_note">The agents there can answer it. It cannot read, watch or stop them. Always lets every agent of the two projects message each other, on all your computers.</string>
+    <string name="notice_project_start">%1$s wants to start an agent in another project</string>
+    <string name="project_start_title">Let this agent start another in project %1$s?</string>
+    <string name="project_start_worktree">In a new worktree</string>
+    <string name="project_start_yolo">Runs without asking you</string>
+    <string name="project_start_sandboxed">Sandboxed</string>
+    <string name="project_start_note">It works there on this task, and the agent that starts it can read, message and stop it. Always lets every agent of this project start agents there, on all your computers.</string>
+    <string name="project_start_unreadable">Mako cannot read what it would start, so you can only deny it.</string>
+    <string name="allow_once">Allow once</string>
     <string name="allow_session">This session</string>
     <string name="always_allow">Always allow %1$s</string>
     <string name="allow_accept_edits">Allow, and accept edits from now on</string>

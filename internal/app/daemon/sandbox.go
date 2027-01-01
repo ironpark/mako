@@ -688,6 +688,10 @@ func (d *Daemon) checkLaunch(ctx context.Context, target string, launch agentspe
 // unsandboxed setup_cmd hooks).
 var errSandboxWorktree = errors.New("a sandboxed session cannot spawn an agent in a new worktree")
 
+// errSandboxProject is why a sandboxed session starts no agent in another
+// project, which is outside its workspace roots; the user is not asked.
+var errSandboxProject = errors.New("a sandboxed session cannot spawn an agent in another project")
+
 // canonicalWorktreePath normalizes p with symlinks resolved when possible so
 // worktree tracking matches across path aliases (e.g. /var vs /private/var).
 func canonicalWorktreePath(p string) string {

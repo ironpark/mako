@@ -173,11 +173,17 @@ const val KIND_SECRET = "secret"
 /** The kind of an approval that lets an agent write to those of another project. */
 const val KIND_PROJECT_MESSAGE = "project_message"
 
+/** The kind of an approval that lets an agent start one in another project. */
+const val KIND_PROJECT_START = "project_start"
+
 /** Whether the session's approval asks for a secret, typed into its card. */
 fun SessionInfo.wantsSecret(): Boolean = hasApproval() && approval.kind == KIND_SECRET
 
 /** Whether s has messages for another project that wait for you to allow them. */
 fun SessionInfo.writesElsewhere(): Boolean = hasApproval() && approval.kind == KIND_PROJECT_MESSAGE
+
+/** Whether s would start an agent in another project, which waits for you to allow it. */
+fun SessionInfo.startsElsewhere(): Boolean = hasApproval() && approval.kind == KIND_PROJECT_START
 
 /** What a session is called: its name, else its auto title, else its title, else its agent. */
 fun SessionInfo.label(): String = name.ifEmpty { autoTitle.ifEmpty { title.ifEmpty { agent } } }.trimStart('✳', '◐', '◑', '◒', '◓', ' ')
