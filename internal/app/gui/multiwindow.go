@@ -2129,22 +2129,25 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				titleText.Weight(ggui.WeightMedium)
 			}
 			tag := agentTagOf(m, l, sess, nodes)
-			line := []ggui.Widget{
-				widget.Expanded(foldedTeam(m, ui.OverflowTooltip(titleText), tag.Folded)),
-			}
+			var head ggui.Widget
 			ask := signal.Get(m.overlays.Renaming)
 			editing := ask.inRowOf(sw.spaceID, sid)
 			if editing {
-				line = []ggui.Widget{widget.Expanded(renameField(m, ask, v.Compact))}
+				head = renameField(m, ask, v.Compact)
 			} else {
+				h := &agentHead{title: foldedTeam(m, ui.OverflowTooltip(titleText), tag.Folded)}
 				if left := jobLeftText(m, sid); left != nil {
-					line = append(line, left)
+					h.when = left
 				}
 				if key := keys[sid]; key != "" {
-					line = append(line, agentKeyHint(key))
+					h.key = agentKeyHint(key)
 				}
+				head = surface.Widget(h)
 			}
-			line = append(line, widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
+			line := []ggui.Widget{
+				widget.Expanded(head),
+				widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18),
+			}
 			sub := tag.Where
 			if tag.Host != "" && !tag.Here {
 				sub = joinNonEmpty(sub, tag.Host)

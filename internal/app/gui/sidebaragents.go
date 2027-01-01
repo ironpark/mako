@@ -406,7 +406,7 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 }
 
 // agentsPanel is the sidebar's agents in space i: the heading, the filter,
-// and the list, which fades out at its foot under the dots of the spaces.
+// and the list, which ends and fades out above the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	// The list ends above the spaces' dots, which float over the foot of the
 	// sidebar (sidebar), staying put as a swipe moves the list.

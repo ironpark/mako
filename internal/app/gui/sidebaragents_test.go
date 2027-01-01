@@ -591,7 +591,7 @@ func TestAgentsEndAboveTheSpaceDots(t *testing.T) {
 		p.Advance(16 * time.Millisecond)
 		p.Frame()
 	}
-	if got, end := scroll.Offset(), scroll.MaxOffset(); got < end-agentListFoot-1 {
+	if got, end := scroll.Offset(), scroll.MaxOffset(); got < end-(agentListFoot-spaceDotsCover)-1 {
 		t.Errorf("held at the foot, the row scrolled the list by %v of %v", got, end)
 	}
 	p.Release(ggui.Pt(from.X, foot-4))

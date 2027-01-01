@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -374,11 +375,11 @@ func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key strin
 	if !compact {
 		title.Weight(ggui.WeightMedium)
 	}
-	head := []ggui.Widget{widget.Expanded(title)}
+	h := &agentHead{title: title}
 	if key != "" {
-		head = append(head, agentKeyHint(key))
+		h.key = agentKeyHint(key)
 	}
-	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
+	lines := []ggui.Widget{surface.Widget(h)}
 	if l := m.sessions.peekLaunch(id); !compact && l != nil {
 		folder := ggui.Map(l.Form, func(f newSession) string { return m.launchFolder(f.NodeID, f.Project) })
 		lines = append(lines, ggui.Reactive(func() ggui.Widget {
