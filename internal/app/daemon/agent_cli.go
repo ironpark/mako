@@ -560,11 +560,8 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 				watchIDs = append(watchIDs, id)
 			}
 		}
-		selfNodeID := d.config().NodeID
-		for _, remote := range d.remoteAgents(scope) {
-			if remote.GetParentSessionId() == peer.id &&
-				(remote.GetParentNodeId() == "" || remote.GetParentNodeId() == selfNodeID) &&
-				remote.GetState() == protocol.StateRunning &&
+		for _, remote := range d.remoteChildren(peer.id) {
+			if remote.GetState() == protocol.StateRunning &&
 				!slices.Contains(watchIDs, remote.GetId()) {
 				watchIDs = append(watchIDs, remote.GetId())
 			}
@@ -590,9 +587,9 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 		var wt *waited
 		if s, ok := d.sessions.get(wid); ok && d.reachable(scope, peer.id, s.Info()) {
 			wt = &waited{info: d.infoWhile(s, d.reachable, scope, peer.id), changed: s.Changed}
-		} else if d.remoteAgent(scope, wid) != nil {
+		} else if d.remoteTeamOr(scope, peer.id, wid, true) != nil {
 			idCopy := wid
-			wt = &waited{info: func() *protocol.SessionInfo { return d.remoteAgent(scope, idCopy) }}
+			wt = &waited{info: func() *protocol.SessionInfo { return d.remoteTeamOr(scope, peer.id, idCopy, true) }}
 		} else {
 			return agentCLIResponse{Error: errNotInProject.Error()}
 		}

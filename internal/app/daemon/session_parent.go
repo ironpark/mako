@@ -156,7 +156,7 @@ func (d *Daemon) leadOf(peer *agentPeer) (id, node string) {
 // and watch the one of info: it is of the same project, or the two are a lead
 // and one of its team, whose projects may differ.
 func (d *Daemon) reachable(scope, from string, info *protocol.SessionInfo) bool {
-	return d.inProject(scope, info) || isAgent(info) && (d.leadsHere(from, info.GetId()) || d.leadsHere(info.GetId(), from))
+	return d.inProject(scope, info) || isAgent(info) && (d.isLeadOf(from, info.GetId()) || d.isLeadOf(info.GetId(), from))
 }
 
 // readable is reachable for what the agent of info says and prints, which one
@@ -169,6 +169,19 @@ func (d *Daemon) readable(scope, from string, info *protocol.SessionInfo) bool {
 func (d *Daemon) leadsHere(lead, id string) bool {
 	rec, ok := d.savedRecord(id)
 	return ok && lead != "" && rec.Def.ParentID == lead && rec.Def.ParentNodeID == ""
+}
+
+// isLeadOf is leadsHere for two of which one may be another node's: one that an
+// agent here started there, or one there that started an agent here.
+func (d *Daemon) isLeadOf(lead, id string) bool {
+	if d.leadsHere(lead, id) {
+		return true
+	}
+	if rec, ok := d.savedRecord(id); ok {
+		node := rec.Def.ParentNodeID
+		return lead != "" && rec.Def.ParentID == lead && node != "" && sessionOf(d.elsewhereAgents(), lead).GetNodeId() == node
+	}
+	return sessionOf(d.remoteChildren(lead), id) != nil
 }
 
 // leadFollows has each running agent followed for the one that leads it now.

@@ -1189,10 +1189,9 @@ func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) err
 		}
 	}
 	if d.p2p != nil && info != nil {
-		scope := d.projectScope(info)
-		for _, child := range d.remoteAgents(scope) {
-			if child.GetParentSessionId() == id && child.GetParentNodeId() == d.config().NodeID && !d.projectAgents.wasRemoteStopped(child.GetId()) {
-				if err := d.stopRemoteChild(d.ctx, id, child, scope); err != nil {
+		for _, child := range d.remoteChildren(id) {
+			if !d.projectAgents.wasRemoteStopped(child.GetId()) {
+				if err := d.stopRemoteChild(d.ctx, id, child); err != nil {
 					errs = append(errs, err)
 				}
 			}

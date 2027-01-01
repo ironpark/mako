@@ -292,6 +292,8 @@ type Envelope struct {
 	//	*Envelope_PreviewInstructions
 	//	*Envelope_InstructionPreview
 	//	*Envelope_PauseOutput
+	//	*Envelope_RelayPlanStart
+	//	*Envelope_PlannedStart
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2598,6 +2600,24 @@ func (x *Envelope) GetPauseOutput() *PauseOutput {
 	return nil
 }
 
+func (x *Envelope) GetRelayPlanStart() *RelayPlanStart {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RelayPlanStart); ok {
+			return x.RelayPlanStart
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPlannedStart() *PlannedStart {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PlannedStart); ok {
+			return x.PlannedStart
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3657,6 +3677,15 @@ type Envelope_PauseOutput struct {
 	PauseOutput *PauseOutput `protobuf:"bytes,315,opt,name=pause_output,json=pauseOutput,proto3,oneof"`
 }
 
+type Envelope_RelayPlanStart struct {
+	// What an agent would be started as on another node (revision 117).
+	RelayPlanStart *RelayPlanStart `protobuf:"bytes,316,opt,name=relay_plan_start,json=relayPlanStart,proto3,oneof"`
+}
+
+type Envelope_PlannedStart struct {
+	PlannedStart *PlannedStart `protobuf:"bytes,317,opt,name=planned_start,json=plannedStart,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -4157,6 +4186,10 @@ func (*Envelope_InstructionPreview) isEnvelope_Body() {}
 
 func (*Envelope_PauseOutput) isEnvelope_Body() {}
 
+func (*Envelope_RelayPlanStart) isEnvelope_Body() {}
+
+func (*Envelope_PlannedStart) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -4226,7 +4259,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x1amako/v2/instructions.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xfe\x83\x01\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x1amako/v2/instructions.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x83\x85\x01\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4508,7 +4541,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x13instruction_deleted\x18\xb8\x02 \x01(\v2\x1b.mako.v2.InstructionDeletedH\x00R\x12instructionDeleted\x12R\n" +
 	"\x14preview_instructions\x18\xb9\x02 \x01(\v2\x1c.mako.v2.PreviewInstructionsH\x00R\x13previewInstructions\x12O\n" +
 	"\x13instruction_preview\x18\xba\x02 \x01(\v2\x1b.mako.v2.InstructionPreviewH\x00R\x12instructionPreview\x12:\n" +
-	"\fpause_output\x18\xbb\x02 \x01(\v2\x14.mako.v2.PauseOutputH\x00R\vpauseOutputB\x06\n" +
+	"\fpause_output\x18\xbb\x02 \x01(\v2\x14.mako.v2.PauseOutputH\x00R\vpauseOutput\x12D\n" +
+	"\x10relay_plan_start\x18\xbc\x02 \x01(\v2\x17.mako.v2.RelayPlanStartH\x00R\x0erelayPlanStart\x12=\n" +
+	"\rplanned_start\x18\xbd\x02 \x01(\v2\x15.mako.v2.PlannedStartH\x00R\fplannedStartB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4780,6 +4815,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*PreviewInstructions)(nil),           // 248: mako.v2.PreviewInstructions
 	(*InstructionPreview)(nil),            // 249: mako.v2.InstructionPreview
 	(*PauseOutput)(nil),                   // 250: mako.v2.PauseOutput
+	(*RelayPlanStart)(nil),                // 251: mako.v2.RelayPlanStart
+	(*PlannedStart)(nil),                  // 252: mako.v2.PlannedStart
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -5032,11 +5069,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	248, // 247: mako.v2.Envelope.preview_instructions:type_name -> mako.v2.PreviewInstructions
 	249, // 248: mako.v2.Envelope.instruction_preview:type_name -> mako.v2.InstructionPreview
 	250, // 249: mako.v2.Envelope.pause_output:type_name -> mako.v2.PauseOutput
-	250, // [250:250] is the sub-list for method output_type
-	250, // [250:250] is the sub-list for method input_type
-	250, // [250:250] is the sub-list for extension type_name
-	250, // [250:250] is the sub-list for extension extendee
-	0,   // [0:250] is the sub-list for field type_name
+	251, // 250: mako.v2.Envelope.relay_plan_start:type_name -> mako.v2.RelayPlanStart
+	252, // 251: mako.v2.Envelope.planned_start:type_name -> mako.v2.PlannedStart
+	252, // [252:252] is the sub-list for method output_type
+	252, // [252:252] is the sub-list for method input_type
+	252, // [252:252] is the sub-list for extension type_name
+	252, // [252:252] is the sub-list for extension extendee
+	0,   // [0:252] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -5321,6 +5360,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_PreviewInstructions)(nil),
 		(*Envelope_InstructionPreview)(nil),
 		(*Envelope_PauseOutput)(nil),
+		(*Envelope_RelayPlanStart)(nil),
+		(*Envelope_PlannedStart)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

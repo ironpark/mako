@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -303,6 +304,13 @@ func (d *Daemon) listAgentProfiles(peer *agentPeer, in listAgentProfilesArgs) (l
 	scope := d.projectScope(info)
 	if strings.TrimSpace(in.Node) != "" {
 		pn, rawNode, err := d.resolveProjectNode(scope, info.GetProject(), in.Node)
+		if err != nil && !d.sandboxed(peer.id) {
+			// A node without this project may have one to start an agent in.
+			if other, unknown := d.nodeNamed(in.Node); unknown == nil {
+				id := other.GetId()
+				pn, rawNode, err = projectNode{ID: id, Name: d.nodeName(id), Reachable: d.hasRoute(id), Available: remoteAvailableAgents(other)}, other, nil
+			}
+		}
 		if err != nil {
 			return listAgentProfilesResult{}, err
 		}
@@ -389,8 +397,12 @@ func (d *Daemon) listProjectAgents(peer *agentPeer, in listAgentsArgs) (listAgen
 			out.Agents = append(out.Agents, summarizeAgent(other, parents[other.GetId()], d.canReceiveAgentMessage(other)))
 		}
 	}
-	for _, other := range d.remoteAgents(self) {
-		out.Agents = append(out.Agents, d.remoteSummary(other))
+	listed := map[string]bool{}
+	for _, other := range slices.Concat(d.remoteAgents(self), d.remoteChildren(peer.id)) {
+		if !listed[other.GetId()] {
+			listed[other.GetId()] = true
+			out.Agents = append(out.Agents, d.remoteSummary(other))
+		}
 	}
 	out.Available = append(out.Available, d.availableAgents()...)
 	if in.OtherProjects {
@@ -399,31 +411,45 @@ func (d *Daemon) listProjectAgents(peer *agentPeer, in listAgentsArgs) (listAgen
 	return out, nil
 }
 
+// check refuses what no start can be made of, and tidies the rest.
+func (in *spawnAgentArgs) check() error {
+	if strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > 64<<10 {
+		return errors.New("prompt must be non-empty and at most 65536 bytes")
+	}
+	in.Name = strings.Join(strings.Fields(in.Name), " ")
+	if len(in.Name) > maxSessionName {
+		return fmt.Errorf("name must be at most %d bytes", maxSessionName)
+	}
+	in.Node, in.Project, in.Folder = strings.TrimSpace(in.Node), strings.TrimSpace(in.Project), strings.TrimSpace(in.Folder)
+	return nil
+}
+
 func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spawnAgentArgs) (agentSummary, error) {
 	caller, err := d.projectCaller(peer)
 	if err != nil {
 		return agentSummary{}, err
 	}
-	if strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > 64<<10 {
-		return agentSummary{}, errors.New("prompt must be non-empty and at most 65536 bytes")
-	}
-	in.Name, in.Node = strings.Join(strings.Fields(in.Name), " "), strings.TrimSpace(in.Node)
-	if len(in.Name) > maxSessionName {
-		return agentSummary{}, fmt.Errorf("name must be at most %d bytes", maxSessionName)
+	if err := in.check(); err != nil {
+		return agentSummary{}, err
 	}
 	info := caller.Info()
 	scope := d.projectScope(info)
-	if strings.TrimSpace(in.Node) != "" {
+	if in.Node != "" {
 		pn, rawNode, err := d.resolveProjectNode(scope, info.GetProject(), in.Node)
-		if err != nil {
-			return agentSummary{}, err
+		if err == nil {
+			in.Node = pn.ID // and no other that its name could mean
 		}
-		if !pn.Local {
+		if err != nil || !pn.Local {
+			// What is not known to be of this project is for the node to say.
+			outside := in.Project != "" || in.Folder != "" && !slices.Contains(pn.Folders, in.Folder)
+			if err != nil && !outside {
+				return agentSummary{}, err
+			}
 			if d.sandboxed(peer.id) {
 				return agentSummary{}, errSandboxRemote
 			}
-			if strings.TrimSpace(in.Project) != "" {
-				return agentSummary{}, errors.New("an agent of another project is started on this node only")
+			if outside {
+				return d.spawnElsewhere(ctx, peer, caller, scope, in)
 			}
 			return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, pn, rawNode, in)
 		}
@@ -437,7 +463,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return agentSummary{}, err
 		}
 		if !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
-			if held, asked, err := d.askToStart(peer, plan); asked || err != nil {
+			if held, asked, err := d.askToStart(peer, plan, d.projectName(&protocol.SessionInfo{Project: plan.dir})); asked || err != nil {
 				return held, err
 			}
 		}
@@ -471,6 +497,7 @@ type spawnPlan struct {
 // spawnLaunch is what the user is told of a start, and has to be so still when
 // they allow it.
 type spawnLaunch struct {
+	Node     string `json:"node,omitempty"` // the name of the node it is on, when that is another
 	Folder   string `json:"folder"`
 	Agent    string `json:"agent"`
 	Profile  string `json:"profile,omitempty"`
@@ -491,10 +518,14 @@ const maxRefName = 1024
 
 // planSpawn makes out where the agent in asks for starts, for the one of
 // session info: in its own project, or in another, which is for the user to
-// allow. It starts nothing.
+// allow. An agent of another node has neither a project nor a folder here, and
+// info is nil. It starts nothing.
 func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
+	own := ""
+	if info != nil {
+		own = d.projectScope(info)
+	}
 	var (
-		own       = d.projectScope(info)
 		sandboxed = d.sandboxed(info.GetId())
 		folder    = strings.TrimSpace(in.Folder)
 		plan      = spawnPlan{scope: own, dir: info.GetProject(), worktree: info.GetWorktree()}
@@ -544,7 +575,7 @@ func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawn
 				}
 			}
 		}
-		if cleanPath(folder) != cleanPath(plan.dir) {
+		if plan.dir == "" || cleanPath(folder) != cleanPath(plan.dir) {
 			plan.dir = folder
 			if !sandboxed || plan.worktree == nil {
 				plan.worktree = nil
@@ -604,7 +635,7 @@ func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawn
 	plan.in = in
 	if plan.scope != own {
 		// Asked again once the user has answered, it is the same start.
-		plan.in.Project, plan.in.Folder = "", folder
+		plan.in.Node, plan.in.Project, plan.in.Folder = "", "", folder
 	}
 	return plan, nil
 }
@@ -750,8 +781,9 @@ func (d *Daemon) projectNamed(name string) (scope, dir string, err error) {
 	return "", "", fmt.Errorf("several projects of this node are called %q; give the path of a folder of the one you mean", name)
 }
 
-// startSpawn starts the agent plan is of, in the team of session parent.
-func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) (agentSummary, error) {
+// startPlanned starts the agent plan is of, in the team of session parent, of
+// this node or of parentNode.
+func (d *Daemon) startPlanned(ctx context.Context, parent, parentNode string, plan spawnPlan) (*session.Session, error) {
 	in := plan.in
 	if plan.picked {
 		ctx = pickingFolder(ctx) // checked on the launch the start resolves
@@ -760,37 +792,52 @@ func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) 
 		ctx = startingAsPlanned(ctx, func(dir string) error { return d.checkUnchanged(ctx, plan, dir) })
 	}
 	if err := ctx.Err(); err != nil {
-		return agentSummary{}, err
+		return nil, err
 	}
-	prompt := spawnTask(in.Agent, parent, "", in.Prompt)
+	parentNodeName := ""
+	if parentNode != "" {
+		parentNodeName = d.nodeName(parentNode)
+	}
+	prompt := spawnTask(in.Agent, parent, parentNodeName, in.Prompt)
 	openReq := plan.request()
 	if !plan.protocolPrompt {
 		openReq.Args = plan.prompter.PromptArgs(prompt)
 	}
-	child, err := d.startSessionAs(ctx, newSessionID(), openReq, parent)
+	child, err := d.startSessionWithParent(ctx, newSessionID(), openReq, parent, parentNode)
 	if err != nil {
-		return agentSummary{}, err
+		return nil, err
 	}
 	if plan.protocolPrompt {
 		if err := d.sendSpawnPrompt(child, prompt); err != nil {
 			_ = d.closeSession(child.ID())
-			return agentSummary{}, err
+			return nil, err
 		}
 	}
 	if d.projectAgents.peer(child.ID()) == nil {
 		_ = d.closeSession(child.ID())
-		return agentSummary{}, errors.New("the new agent could not be configured with MCP")
+		return nil, errors.New("the new agent could not be configured with MCP")
 	}
-	var unnamed error
 	if in.Name != "" {
-		_, unnamed = d.renameSession(child.ID(), in.Name)
+		if _, err := d.renameSession(child.ID(), in.Name); err != nil {
+			// It runs, and the caller must not start it once more.
+			d.log.Warn("the new agent could not be named", "session", child.ID(), "err", err)
+		}
+	}
+	return child, nil
+}
+
+// startSpawn starts the agent plan is of, in the team of session parent.
+func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) (agentSummary, error) {
+	in := plan.in
+	child, err := d.startPlanned(ctx, parent, "", plan)
+	if err != nil {
+		return agentSummary{}, err
 	}
 	info := child.Info()
 	summary := summarizeAgent(info, parent, d.takesMessages(info))
 	summary.Hint = spawnHint(in.Agent, "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends).")
-	if unnamed != nil {
-		// It runs, and the caller must not start it once more.
-		summary.Hint += " It could not be given its name: " + unnamed.Error() + "."
+	if in.Name != "" && info.GetName() != in.Name {
+		summary.Hint += " It could not be given its name."
 	}
 	if f := info.GetWorktree().GetSkippedHooks(); f != "" {
 		summary.Hint += " Its worktree's setup_cmd from " + f + " did not run, because the user has not trusted that file. Tell the user: they can review and trust it with `" + repotrust.AllowCommand("", f) + "`. You cannot trust it for them."
@@ -831,22 +878,27 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 	if childInfo.GetAgentScope() == "" {
 		childInfo.AgentScope = scope
 	}
-	if childInfo.GetParentSessionId() == "" {
-		childInfo.ParentSessionId = peer.id
-	}
-	if childInfo.GetParentNodeId() == "" {
-		childInfo.ParentNodeId = d.config().NodeID
-	}
-	d.projectAgents.recordRemoteChild(childInfo, peer.id, scope)
-	if d.parentEndedDuringSpawn(caller) {
-		return agentSummary{}, errors.Join(errors.New("parent session exited during launch"), d.stopRemoteChild(d.ctx, peer.id, childInfo, scope))
-	}
-	running := childInfo.GetState() == protocol.StateRunning && childInfo.GetStatus() != protocol.AgentDone && childInfo.GetStatus() != protocol.AgentIdle && childInfo.GetStatus() != protocol.AgentError
-	caller.ReportSubagent("", childInfo.GetId(), running, time.Now().UnixNano())
-	d.followRemoteChild(caller, childInfo, scope)
+	return d.adoptRemoteChild(peer.id, agentName, childInfo)
+}
 
-	summary := d.remoteSummary(childInfo)
-	summary.ParentID = peer.id
+// adoptRemoteChild takes child, which another node started for the agent of
+// session parent, into that one's team.
+func (d *Daemon) adoptRemoteChild(parent, agentName string, child *protocol.SessionInfo) (agentSummary, error) {
+	child.ParentSessionId = cmp.Or(child.GetParentSessionId(), parent)
+	child.ParentNodeId = cmp.Or(child.GetParentNodeId(), d.config().NodeID)
+	d.projectAgents.recordRemoteChild(child, parent)
+	caller, live := d.sessions.get(parent)
+	if d.storeSessions().ClosingOrGone(parent) || live && d.parentEndedDuringSpawn(caller) {
+		return agentSummary{}, errors.Join(errors.New("parent session exited during launch"), d.stopRemoteChild(d.ctx, parent, child))
+	}
+	if live { // one asleep follows it once it runs (followRemoteChildren)
+		running := child.GetState() == protocol.StateRunning && child.GetStatus() != protocol.AgentDone && child.GetStatus() != protocol.AgentIdle && child.GetStatus() != protocol.AgentError
+		caller.ReportSubagent("", child.GetId(), running, time.Now().UnixNano())
+		d.followRemoteChild(caller, child)
+	}
+
+	summary := d.remoteSummary(child)
+	summary.ParentID = parent
 	summary.Hint = spawnHint(agentName, fmt.Sprintf("Spawned asynchronously on %s. Continue other work or end your turn—Mako will push its reply automatically via cross-node messaging (or use non-blocking watch_agent to get a note when its turn ends).", summary.Node))
 	return summary, nil
 }

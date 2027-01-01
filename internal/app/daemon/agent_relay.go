@@ -160,14 +160,11 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 	return d.projectAgents.messages.sendBetween(from, to, text, ends)
 }
 
-// remoteAgents are the sessions on other nodes whose agents are in scope,
-// as their daemons last said: none outside a shared project or repository.
-// Recently spawned remote children are included until their node's state
-// catches up so immediate follow-up messages and watches never race.
-func (d *Daemon) remoteAgents(scope string) []*protocol.SessionInfo {
-	if !shared(scope) {
-		return nil
-	}
+// elsewhereAgents are the sessions on other nodes that run agents, as their
+// daemons last said. Recently spawned remote children are included until their
+// node's state catches up so immediate follow-up messages and watches never
+// race.
+func (d *Daemon) elsewhereAgents() []*protocol.SessionInfo {
 	var out []*protocol.SessionInfo
 	inMesh := map[string]bool{}
 	nodeID := d.config().NodeID
@@ -175,11 +172,11 @@ func (d *Daemon) remoteAgents(scope string) []*protocol.SessionInfo {
 	for _, info := range d.meshSessions(routes) {
 		inMesh[info.GetId()] = true
 		// A node of an older daemon shares its shells too.
-		if info.GetAgentScope() == scope && info.GetNodeId() != nodeID && isAgent(info) {
+		if info.GetNodeId() != nodeID && isAgent(info) {
 			out = append(out, info)
 		}
 	}
-	for _, info := range d.projectAgents.remoteChildrenForScope(scope) {
+	for _, info := range d.projectAgents.justSpawned() {
 		if !inMesh[info.GetId()] && info.GetNodeId() != nodeID && routes[info.GetNodeId()].Hops > 0 {
 			out = append(out, info)
 		}
@@ -187,9 +184,48 @@ func (d *Daemon) remoteAgents(scope string) []*protocol.SessionInfo {
 	return out
 }
 
+// remoteAgents are those on other nodes whose agents are in scope: none outside
+// a shared project or repository.
+func (d *Daemon) remoteAgents(scope string) []*protocol.SessionInfo {
+	if !shared(scope) {
+		return nil
+	}
+	return slices.DeleteFunc(d.elsewhereAgents(), func(info *protocol.SessionInfo) bool { return info.GetAgentScope() != scope })
+}
+
 // remoteAgent is the session id among remoteAgents(scope), nil for none.
 func (d *Daemon) remoteAgent(scope, id string) *protocol.SessionInfo {
-	for _, info := range d.remoteAgents(scope) {
+	return sessionOf(d.remoteAgents(scope), id)
+}
+
+// remoteChildren are those on other nodes that the agent of session lead, of
+// this node, started there, in whichever project.
+func (d *Daemon) remoteChildren(lead string) []*protocol.SessionInfo {
+	self := d.config().NodeID
+	return slices.DeleteFunc(d.elsewhereAgents(), func(info *protocol.SessionInfo) bool {
+		return lead == "" || info.GetParentSessionId() != lead || cmp.Or(info.GetParentNodeId(), self) != self
+	})
+}
+
+// remoteTeamOr is the session id on another node, when it is in scope, or the
+// agent of session from, of this node, started it there, or, with orLead, was
+// started by it.
+func (d *Daemon) remoteTeamOr(scope, from, id string, orLead bool) *protocol.SessionInfo {
+	if info := d.remoteAgent(scope, id); info != nil {
+		return info
+	}
+	if info := sessionOf(d.remoteChildren(from), id); info != nil {
+		return info
+	}
+	if orLead && d.isLeadOf(id, from) {
+		return d.meshAgent(id)
+	}
+	return nil
+}
+
+// sessionOf is the session id among all, nil for none.
+func sessionOf(all []*protocol.SessionInfo, id string) *protocol.SessionInfo {
+	for _, info := range all {
 		if info.GetId() == id {
 			return info
 		}
@@ -220,12 +256,7 @@ func (d *Daemon) remoteSummary(info *protocol.SessionInfo) agentSummary {
 // meshAgent is the session id of another node whose daemon says which project
 // its agent is in, nil for none.
 func (d *Daemon) meshAgent(id string) *protocol.SessionInfo {
-	for _, info := range d.meshAgents() {
-		if info.GetId() == id {
-			return info
-		}
-	}
-	return nil
+	return sessionOf(d.meshAgents(), id)
 }
 
 // meshAgents are the agents on other nodes, of any project, whose daemons say
@@ -234,11 +265,10 @@ func (d *Daemon) meshAgents() []*protocol.SessionInfo {
 	if !d.syncsWorkspace() {
 		return nil // see shareScopes
 	}
-	nodeID := d.config().NodeID
-	return slices.DeleteFunc(slices.Clone(d.meshSessions(d.routing())), func(info *protocol.SessionInfo) bool {
+	return slices.DeleteFunc(d.elsewhereAgents(), func(info *protocol.SessionInfo) bool {
 		key := info.GetAgentProject().GetKey()
 		// The key of a pair is made of two with NUL between (workspace.MessageLink).
-		return info.GetNodeId() == nodeID || !isAgent(info) || key == "" || strings.ContainsRune(key, 0)
+		return key == "" || strings.ContainsRune(key, 0)
 	})
 }
 
@@ -291,7 +321,7 @@ func (d *Daemon) deliverAgentMessage(ctx context.Context, scope, from, to, text 
 		own, other := d.linkKey(scope), remote.GetAgentProject().GetKey()
 		// Read before the permission is: see sendLocalAgentMessage.
 		seen := removedAt(d.workspace.get(false).GetState(), workspace.MessageLink(own, other))
-		if !d.linked(from, own, to, other) {
+		if !d.isLeadOf(from, to) && !d.isLeadOf(to, from) && !d.linked(from, own, to, other) {
 			return agentMessage{}, errNotInProject
 		}
 		req.Scope, req.ToProject, req.SeenRemoval = own, other, crdtwire.FromHLC(seen)
@@ -584,117 +614,102 @@ func (d *Daemon) handleRelaySpawnAgent(ctx context.Context, stream *transport.St
 }
 
 func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnAgent) (*protocol.SessionInfo, error) {
-	scope := req.GetScope()
-	if !shared(scope) {
-		return nil, errors.New("remote spawning requires a shared project or repository scope")
-	}
-	parentID := strings.TrimSpace(req.GetParentSessionId())
-	parentNodeID := strings.TrimSpace(req.GetParentNodeId())
-	if parentID == "" || parentNodeID == "" || parentNodeID == d.config().NodeID {
-		return nil, errors.New("invalid calling session or node identity")
-	}
-	parent := d.remoteAgent(scope, parentID)
-	if parent == nil || parent.GetNodeId() != parentNodeID || parent.GetState() != protocol.StateRunning || !parent.GetAgentMessaging() {
-		return nil, errors.New("the calling session is not an active messaging agent of this project on this node (ensure both nodes trust each other)")
-	}
-	promptText := req.GetPrompt()
-	if strings.TrimSpace(promptText) == "" || len(promptText) > 64<<10 {
-		return nil, errors.New("prompt must be non-empty and at most 65536 bytes")
-	}
-	name := strings.Join(strings.Fields(req.GetName()), " ")
-	if len(name) > maxSessionName {
-		return nil, fmt.Errorf("name must be at most %d bytes", maxSessionName)
-	}
-
-	folder := strings.TrimSpace(req.GetFolder())
-	if folder == "" {
-		folders := d.projectFoldersForScope(scope)
-		if len(folders) == 0 {
-			return nil, errors.New("this node has no folder for this project")
-		}
-		folder = folders[0]
-	} else {
-		if !filepath.IsAbs(folder) || !dirExists(folder) {
-			return nil, fmt.Errorf("folder %q does not exist on this node", folder)
-		}
-		folder = filepath.Clean(folder)
-		if d.sharedScope(&protocol.SessionInfo{Project: folder}) != scope {
-			return nil, errors.New("folder is not in this project on this node")
-		}
-	}
-
-	agentName := strings.TrimSpace(req.GetAgent())
-	if agentName == "" {
-		return nil, errors.New("agent is required; use list_agent_profiles(node=...) for available choices")
-	}
-	configured, ok := agentspec.Lookup(agentName, d.agents())
-	if !ok || !configured.Launchable() {
-		return nil, fmt.Errorf("unknown agent %q on %s; use list_agent_profiles(node=...) for available agents", agentName, d.nodeName(d.config().NodeID))
-	}
-	prompter, err := spawnPrompter(configured)
+	parentID, parentNodeID := strings.TrimSpace(req.GetParentSessionId()), strings.TrimSpace(req.GetParentNodeId())
+	parent, err := d.remoteCaller(parentID, parentNodeID)
 	if err != nil {
 		return nil, err
 	}
-	protocolPrompt := usesProtocolPrompt(configured)
-	if strings.TrimSpace(req.GetFolder()) != "" {
-		ctx = pickingFolder(ctx) // checked on the launch the start resolves
-	}
-	var picks *[]string
-	profileName := req.GetProfile()
-	if profileName != "" {
-		profile, ok := configured.Profile(profileName)
-		if !ok {
-			return nil, fmt.Errorf("unknown agent profile %q on %s", profileName, d.nodeName(d.config().NodeID))
-		}
-		if !profile.EffectiveAgentAllowed(configured) {
-			return nil, errors.New("this profile is not enabled for agent spawning")
-		}
-		picks = profile.ContextServers
-	} else if !configured.AgentAllowed() {
-		return nil, errors.New("this agent default configuration is not enabled for agent spawning")
-	}
-	if !d.agentMCPEnabled(picks) {
-		return nil, errors.New("the mako MCP server is disabled for this profile")
-	}
-	if err := ctx.Err(); err != nil {
+	in := spawnAgentArgs{Agent: strings.TrimSpace(req.GetAgent()), Profile: req.GetProfile(), Folder: strings.TrimSpace(req.GetFolder()), Name: req.GetName(), Prompt: req.GetPrompt()}
+	if err := in.check(); err != nil {
 		return nil, err
 	}
-
-	taskPrompt := spawnTask(agentName, parentID, d.nodeName(parentNodeID), promptText)
-	openReq := &protocol.OpenSession{
-		Agent:   agentName,
-		Profile: profileName,
-		Project: folder,
-	}
-	if !protocolPrompt {
-		openReq.Args = prompter.PromptArgs(taskPrompt)
-	}
-	child, err := d.startSessionWithParent(ctx, newSessionID(), openReq, parentID, parentNodeID)
-	if err != nil {
-		return nil, err
-	}
-	if protocolPrompt {
-		if err := d.sendSpawnPrompt(child, taskPrompt); err != nil {
-			_ = d.closeSession(child.ID())
+	scope, picked := req.GetScope(), in.Folder != ""
+	if req.GetFromProject() != "" {
+		if err := d.takeRelayedStart(parent, req); err != nil {
 			return nil, err
 		}
-	}
-	if d.projectAgents.peer(child.ID()) == nil {
-		_ = d.closeSession(child.ID())
-		return nil, errors.New("the new agent could not be configured with MCP")
-	}
-	if name != "" {
-		if _, err := d.renameSession(child.ID(), name); err != nil {
-			return nil, fmt.Errorf("agent %s started but could not be named: %w", child.ID(), err)
+	} else {
+		if !shared(scope) {
+			return nil, errors.New("remote spawning requires a shared project or repository scope")
 		}
+		if parent.GetAgentScope() != scope {
+			return nil, errRemoteCaller
+		}
+		if !picked {
+			folders := d.projectFoldersForScope(scope)
+			if len(folders) == 0 {
+				return nil, errors.New("this node has no folder for this project")
+			}
+			in.Folder = folders[0]
+		}
+	}
+	plan, err := d.planRelayedSpawn(in)
+	if err != nil {
+		return nil, err
+	}
+	if d.linkKey(plan.scope) != scope {
+		return nil, errors.New("folder is not in this project on this node")
+	}
+	plan.picked = picked
+	if req.GetFromProject() != "" {
+		if err := d.planLaunch(ctx, &plan); err != nil {
+			return nil, err
+		}
+		if plan.launch != launchOf(req.GetLaunch()) {
+			return nil, errStartChanged
+		}
+		plan.still = func() error {
+			parent, err := d.remoteCaller(parentID, parentNodeID)
+			if err != nil {
+				return err
+			}
+			if d.linkKey(d.folderProject(plan.dir)) != scope {
+				return errStartChanged
+			}
+			return d.takeRelayedStart(parent, req)
+		}
+	}
+	child, err := d.startPlanned(ctx, parentID, parentNodeID, plan)
+	if err != nil {
+		return nil, err
 	}
 	d.pokeStatus()
 	info := withoutCommand(d.withHead(child.Info()))
 	info.ParentSessionId = parentID
 	info.ParentNodeId = parentNodeID
-	info.AgentScope = scope
-	info.AgentMessaging = d.canReceiveAgentMessage(info)
+	d.shareScopes([]*protocol.SessionInfo{info})
 	return info, nil
+}
+
+// errRemoteCaller is why an agent of another node starts none here.
+var errRemoteCaller = &protocol.CodedError{
+	Code:    protocol.CodeCallerUnknown,
+	Message: "the calling session is not an active messaging agent of this project on this node (ensure both nodes trust each other)",
+}
+
+// remoteCaller is the running session id of another node, node, that asks to
+// start an agent here.
+func (d *Daemon) remoteCaller(id, node string) (*protocol.SessionInfo, error) {
+	if id == "" || node == "" || node == d.config().NodeID {
+		return nil, errors.New("invalid calling session or node identity")
+	}
+	info := sessionOf(d.elsewhereAgents(), id)
+	if info == nil || info.GetNodeId() != node || info.GetState() != protocol.StateRunning || !info.GetAgentMessaging() {
+		return nil, errRemoteCaller
+	}
+	return info, nil
+}
+
+// planRelayedSpawn is planSpawn for an agent of another node: it has no folder
+// here to start from, and names the one it means, or a project.
+func (d *Daemon) planRelayedSpawn(in spawnAgentArgs) (spawnPlan, error) {
+	if in.Agent == "" {
+		return spawnPlan{}, errors.New("agent is required; use list_agent_profiles(node=...) for available choices")
+	}
+	if in.Project == "" && in.Folder == "" {
+		return spawnPlan{}, errors.New("name the project or folder to start in")
+	}
+	return d.planSpawn(nil, in)
 }
 
 func (d *Daemon) handleRelayStopAgent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
@@ -704,19 +719,15 @@ func (d *Daemon) handleRelayStopAgent(ctx context.Context, stream *transport.Str
 }
 
 func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited, error) {
-	scope := req.GetScope()
-	if !shared(scope) {
-		return nil, errNotLed
-	}
 	parentID := strings.TrimSpace(req.GetParentSessionId())
 	parentNodeID := strings.TrimSpace(req.GetParentNodeId())
 	if parentID == "" || parentNodeID == "" || parentNodeID == d.config().NodeID {
 		return nil, errNotLed
 	}
 	saved, exists := d.storeSessions().Get(req.GetSessionId())
-	info, _ := d.storeSessions().Info(req.GetSessionId(), nil)
-	owned := exists && saved.Def.ParentID == parentID && saved.Def.ParentNodeID == parentNodeID && d.projectScope(info) == scope
-	if !owned {
+	// Not by its project, which the asker may not know: this node tells of it
+	// only as long as it shares its workspace.
+	if !exists || saved.Def.ParentID != parentID || saved.Def.ParentNodeID != parentNodeID {
 		return nil, errNotLed
 	}
 	if err := d.closeSessionOf(req.GetSessionId(), parentID, parentNodeID); err != nil {
@@ -727,8 +738,7 @@ func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited
 }
 
 func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionID string) (stopAgentResult, error) {
-	caller, err := d.projectCaller(peer)
-	if err != nil {
+	if _, err := d.projectCaller(peer); err != nil {
 		return stopAgentResult{}, err
 	}
 	if saved, exists := d.storeSessions().Get(sessionID); exists {
@@ -742,18 +752,15 @@ func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionI
 		err := stop()
 		return stopAgentResult{Stopped: err == nil}, err
 	}
-	// Check if sessionID is a remote child spawned by this session.
-	scope := d.projectScope(caller.Info())
-	remote := d.remoteAgent(scope, sessionID)
-	selfNodeID := d.config().NodeID
-	if remote == nil || remote.GetParentSessionId() != peer.id || (remote.GetParentNodeId() != "" && remote.GetParentNodeId() != selfNodeID) {
+	remote := sessionOf(d.remoteChildren(peer.id), sessionID)
+	if remote == nil {
 		return stopAgentResult{}, errNotLed
 	}
-	err = d.stopRemoteChild(ctx, peer.id, remote, scope)
+	err := d.stopRemoteChild(ctx, peer.id, remote)
 	return stopAgentResult{Stopped: err == nil}, err
 }
 
-func (d *Daemon) stopRemoteChild(ctx context.Context, parent string, remote *protocol.SessionInfo, scope string) error {
+func (d *Daemon) stopRemoteChild(ctx context.Context, parent string, remote *protocol.SessionInfo) error {
 	stopCtx, cancel := context.WithTimeout(ctx, relayStopTimeout)
 	defer cancel()
 	_, err := forward[*protocol.Exited](stopCtx, d, protocol.TypeRelayStopAgent, &protocol.RelayStopAgent{
@@ -761,7 +768,7 @@ func (d *Daemon) stopRemoteChild(ctx context.Context, parent string, remote *pro
 		SessionId:       remote.GetId(),
 		ParentSessionId: parent,
 		ParentNodeId:    d.config().NodeID,
-		Scope:           scope,
+		Scope:           cmp.Or(remote.GetAgentScope(), remote.GetAgentProject().GetKey()),
 	})
 	if err != nil {
 		return fmt.Errorf("%s did not stop the agent: %w", d.nodeName(remote.GetNodeId()), err)
@@ -778,27 +785,27 @@ func (d *Daemon) followRemoteChildren(sessions []*protocol.SessionInfo) {
 	self := d.config().NodeID
 	for _, info := range sessions {
 		if info.GetParentSessionId() == "" || info.GetParentNodeId() != self || info.GetNodeId() == self ||
-			info.GetState() != protocol.StateRunning || !shared(info.GetAgentScope()) || d.projectAgents.wasRemoteStopped(info.GetId()) {
+			info.GetState() != protocol.StateRunning || d.projectAgents.wasRemoteStopped(info.GetId()) {
 			continue
 		}
 		parent, ok := d.sessions.get(info.GetParentSessionId())
 		if !ok || parent.Info().GetState() == protocol.StateExited {
 			continue
 		}
-		d.followRemoteChild(parent, info, info.GetAgentScope())
+		d.followRemoteChild(parent, info)
 	}
 }
 
 // followRemoteChild follows child, on another node, for its parent, unless
 // it is followed already.
-func (d *Daemon) followRemoteChild(parent *session.Session, child *protocol.SessionInfo, scope string) {
+func (d *Daemon) followRemoteChild(parent *session.Session, child *protocol.SessionInfo) {
 	id, node := child.GetId(), child.GetNodeId()
 	if _, followed := d.projectAgents.followedRemote.LoadOrStore(id, struct{}{}); followed {
 		return
 	}
 	go func() {
 		defer d.projectAgents.followedRemote.Delete(id)
-		d.followRemoteProjectAgent(parent, id, node, scope)
+		d.followRemoteProjectAgent(parent, id, node)
 	}()
 }
 
@@ -807,13 +814,13 @@ func (d *Daemon) followRemoteChild(parent *session.Session, child *protocol.Sess
 // child's turns and delivers notes if it waits on the user or exits without
 // reporting. A child whose node is out of reach may be at work all the same,
 // and is followed on once the node is back.
-func (d *Daemon) followRemoteProjectAgent(parent *session.Session, childID, nodeID, scope string) {
+func (d *Daemon) followRemoteProjectAgent(parent *session.Session, childID, nodeID string) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	defer func() { parent.ReportSubagent("", childID, false, time.Now().UnixNano()) }()
 	var watch childWatch
 	for {
-		if info := d.remoteAgent(scope, childID); info != nil {
+		if info := sessionOf(d.remoteChildren(parent.ID()), childID); info != nil {
 			running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle && info.GetStatus() != protocol.AgentError
 			parent.ReportSubagent("", childID, running, time.Now().UnixNano())
 			if info.GetState() == protocol.StateExited {

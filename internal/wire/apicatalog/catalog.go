@@ -202,6 +202,7 @@ var rawDefs = []methodDef{
 	{req: protocol.TypeSendAgentMessage, resps: []protocol.Type{protocol.TypeAgentMessage}, mode: ModeUnary, minRev: protocol.RevisionSessionMessages, category: "agents", summary: "Deliver a message into a session agent's inbox"},
 	{req: protocol.TypeRelayAgentMessage, resps: []protocol.Type{protocol.TypeAgentMessage}, mode: ModeUnary, minRev: protocol.RevisionProjectAgents, category: "agents", summary: "Relay an inter-agent message across mesh nodes"},
 	{req: protocol.TypeRelaySpawnAgent, resps: []protocol.Type{protocol.TypeSessionInfo}, mode: ModeUnary, minRev: protocol.RevisionRemoteAgentSpawn, category: "agents", summary: "Spawn a child project agent on a peer node"},
+	{req: protocol.TypeRelayPlanStart, resps: []protocol.Type{protocol.TypePlannedStart}, mode: ModeUnary, minRev: protocol.RevisionRemoteProjectStarts, category: "agents", summary: "Say what an agent of another project on a peer node would be started as"},
 	{req: protocol.TypeRelayStopAgent, resps: []protocol.Type{protocol.TypeExited}, mode: ModeUnary, minRev: protocol.RevisionRemoteAgentSpawn, category: "agents", summary: "Stop a child project agent on a peer node"},
 
 	// Files & tunnels

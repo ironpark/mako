@@ -96,11 +96,11 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 	if s, ok := d.sessions.get(in.SessionID); ok && allowed(scope, peer.id, s.Info()) {
 		localTarget = s
 		target = waited{info: d.infoWhile(s, allowed, scope, peer.id), changed: s.Changed}
-	} else if d.remoteAgent(scope, in.SessionID) != nil {
+	} else if d.remoteTeamOr(scope, peer.id, in.SessionID, true) != nil {
 		if !byTurn {
 			return watchAgentResult{}, errors.New("until=output watches agents of this node; watch for another's turn instead")
 		}
-		target = waited{info: func() *protocol.SessionInfo { return d.remoteAgent(scope, in.SessionID) }}
+		target = waited{info: func() *protocol.SessionInfo { return d.remoteTeamOr(scope, peer.id, in.SessionID, true) }}
 	} else {
 		return watchAgentResult{}, errNotInProject
 	}

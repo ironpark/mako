@@ -802,8 +802,18 @@ type RelaySpawnAgent struct {
 	Name            string                 `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`                                                // optional display name
 	Prompt          string                 `protobuf:"bytes,8,opt,name=prompt,proto3" json:"prompt,omitempty"`                                            // initial task prompt
 	Folder          string                 `protobuf:"bytes,9,opt,name=folder,proto3" json:"folder,omitempty"`                                            // optional working directory on target node
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// from_project is the caller's AgentProject.key when the user let it start an
+	// agent in another project, whose own key is then scope (revision 117).
+	FromProject string `protobuf:"bytes,10,opt,name=from_project,json=fromProject,proto3" json:"from_project,omitempty"`
+	// seen_removal is when the user last took that back, of agent_links, as far as
+	// the caller's node knows; unset for never. The target node refuses the start
+	// when it knows of a later one.
+	SeenRemoval *HLC `protobuf:"bytes,11,opt,name=seen_removal,json=seenRemoval,proto3" json:"seen_removal,omitempty"`
+	// launch is what the user allowed, as the target node planned it. It refuses
+	// the start when it would run another.
+	Launch        *StartLaunch `protobuf:"bytes,12,opt,name=launch,proto3" json:"launch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RelaySpawnAgent) Reset() {
@@ -899,6 +909,292 @@ func (x *RelaySpawnAgent) GetFolder() string {
 	return ""
 }
 
+func (x *RelaySpawnAgent) GetFromProject() string {
+	if x != nil {
+		return x.FromProject
+	}
+	return ""
+}
+
+func (x *RelaySpawnAgent) GetSeenRemoval() *HLC {
+	if x != nil {
+		return x.SeenRemoval
+	}
+	return nil
+}
+
+func (x *RelaySpawnAgent) GetLaunch() *StartLaunch {
+	if x != nil {
+		return x.Launch
+	}
+	return nil
+}
+
+// RelayPlanStart asks another node's daemon what it would run if the calling
+// agent started one there, in a project that may be another than its own
+// (revision 117). It answers with PlannedStart, and starts nothing.
+type RelayPlanStart struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NodeId          string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`                              // target node
+	ParentSessionId string                 `protobuf:"bytes,2,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"` // calling session ID
+	ParentNodeId    string                 `protobuf:"bytes,3,opt,name=parent_node_id,json=parentNodeId,proto3" json:"parent_node_id,omitempty"`          // calling session's node ID
+	FromProject     string                 `protobuf:"bytes,4,opt,name=from_project,json=fromProject,proto3" json:"from_project,omitempty"`               // the calling session's AgentProject.key
+	Project         string                 `protobuf:"bytes,5,opt,name=project,proto3" json:"project,omitempty"`                                          // the project's name or ID there, or the path of a folder of it
+	Folder          string                 `protobuf:"bytes,6,opt,name=folder,proto3" json:"folder,omitempty"`                                            // the folder to start in; optional with project
+	Agent           string                 `protobuf:"bytes,7,opt,name=agent,proto3" json:"agent,omitempty"`
+	Profile         string                 `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RelayPlanStart) Reset() {
+	*x = RelayPlanStart{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayPlanStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayPlanStart) ProtoMessage() {}
+
+func (x *RelayPlanStart) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayPlanStart.ProtoReflect.Descriptor instead.
+func (*RelayPlanStart) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RelayPlanStart) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetParentNodeId() string {
+	if x != nil {
+		return x.ParentNodeId
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetFromProject() string {
+	if x != nil {
+		return x.FromProject
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *RelayPlanStart) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// PlannedStart answers RelayPlanStart.
+type PlannedStart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectKey    string                 `protobuf:"bytes,1,opt,name=project_key,json=projectKey,proto3" json:"project_key,omitempty"`    // the project it would be in, as AgentProject.key
+	ProjectName   string                 `protobuf:"bytes,2,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"` // what the user knows it by
+	Launch        *StartLaunch           `protobuf:"bytes,3,opt,name=launch,proto3" json:"launch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlannedStart) Reset() {
+	*x = PlannedStart{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlannedStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlannedStart) ProtoMessage() {}
+
+func (x *PlannedStart) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlannedStart.ProtoReflect.Descriptor instead.
+func (*PlannedStart) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PlannedStart) GetProjectKey() string {
+	if x != nil {
+		return x.ProjectKey
+	}
+	return ""
+}
+
+func (x *PlannedStart) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *PlannedStart) GetLaunch() *StartLaunch {
+	if x != nil {
+		return x.Launch
+	}
+	return nil
+}
+
+// StartLaunch is where and how an agent would be started.
+type StartLaunch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Folder        string                 `protobuf:"bytes,1,opt,name=folder,proto3" json:"folder,omitempty"`
+	Agent         string                 `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
+	Profile       string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Effort        string                 `protobuf:"bytes,5,opt,name=effort,proto3" json:"effort,omitempty"`
+	Yolo          bool                   `protobuf:"varint,6,opt,name=yolo,proto3" json:"yolo,omitempty"`
+	Sandbox       string                 `protobuf:"bytes,7,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	Command       string                 `protobuf:"bytes,8,opt,name=command,proto3" json:"command,omitempty"` // a digest of what is run
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartLaunch) Reset() {
+	*x = StartLaunch{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartLaunch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartLaunch) ProtoMessage() {}
+
+func (x *StartLaunch) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartLaunch.ProtoReflect.Descriptor instead.
+func (*StartLaunch) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *StartLaunch) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetYolo() bool {
+	if x != nil {
+		return x.Yolo
+	}
+	return false
+}
+
+func (x *StartLaunch) GetSandbox() string {
+	if x != nil {
+		return x.Sandbox
+	}
+	return ""
+}
+
+func (x *StartLaunch) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
 // RelayStopAgent asks another node's daemon to terminate and remove a child
 // session that the calling agent session spawned there (revision 48). It
 // answers with Exited.
@@ -915,7 +1211,7 @@ type RelayStopAgent struct {
 
 func (x *RelayStopAgent) Reset() {
 	*x = RelayStopAgent{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -927,7 +1223,7 @@ func (x *RelayStopAgent) String() string {
 func (*RelayStopAgent) ProtoMessage() {}
 
 func (x *RelayStopAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -940,7 +1236,7 @@ func (x *RelayStopAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayStopAgent.ProtoReflect.Descriptor instead.
 func (*RelayStopAgent) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{12}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RelayStopAgent) GetNodeId() string {
@@ -1037,7 +1333,7 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\n" +
 	"to_project\x18\x06 \x01(\tR\ttoProject\x12/\n" +
 	"\fseen_removal\x18\a \x01(\v2\f.mako.v2.HLCR\vseenRemoval\x12\x17\n" +
-	"\ahold_id\x18\b \x01(\tR\x06holdId\"\x86\x02\n" +
+	"\ahold_id\x18\b \x01(\tR\x06holdId\"\x88\x03\n" +
 	"\x0fRelaySpawnAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12*\n" +
@@ -1047,7 +1343,34 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\aprofile\x18\x06 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\a \x01(\tR\x04name\x12\x16\n" +
 	"\x06prompt\x18\b \x01(\tR\x06prompt\x12\x16\n" +
-	"\x06folder\x18\t \x01(\tR\x06folder\"\xb0\x01\n" +
+	"\x06folder\x18\t \x01(\tR\x06folder\x12!\n" +
+	"\ffrom_project\x18\n" +
+	" \x01(\tR\vfromProject\x12/\n" +
+	"\fseen_removal\x18\v \x01(\v2\f.mako.v2.HLCR\vseenRemoval\x12,\n" +
+	"\x06launch\x18\f \x01(\v2\x14.mako.v2.StartLaunchR\x06launch\"\x80\x02\n" +
+	"\x0eRelayPlanStart\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12*\n" +
+	"\x11parent_session_id\x18\x02 \x01(\tR\x0fparentSessionId\x12$\n" +
+	"\x0eparent_node_id\x18\x03 \x01(\tR\fparentNodeId\x12!\n" +
+	"\ffrom_project\x18\x04 \x01(\tR\vfromProject\x12\x18\n" +
+	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
+	"\x06folder\x18\x06 \x01(\tR\x06folder\x12\x14\n" +
+	"\x05agent\x18\a \x01(\tR\x05agent\x12\x18\n" +
+	"\aprofile\x18\b \x01(\tR\aprofile\"\x80\x01\n" +
+	"\fPlannedStart\x12\x1f\n" +
+	"\vproject_key\x18\x01 \x01(\tR\n" +
+	"projectKey\x12!\n" +
+	"\fproject_name\x18\x02 \x01(\tR\vprojectName\x12,\n" +
+	"\x06launch\x18\x03 \x01(\v2\x14.mako.v2.StartLaunchR\x06launch\"\xcb\x01\n" +
+	"\vStartLaunch\x12\x16\n" +
+	"\x06folder\x18\x01 \x01(\tR\x06folder\x12\x14\n" +
+	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\x05 \x01(\tR\x06effort\x12\x12\n" +
+	"\x04yolo\x18\x06 \x01(\bR\x04yolo\x12\x18\n" +
+	"\asandbox\x18\a \x01(\tR\asandbox\x12\x18\n" +
+	"\acommand\x18\b \x01(\tR\acommand\"\xb0\x01\n" +
 	"\x0eRelayStopAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1068,7 +1391,7 @@ func file_mako_v2_project_agents_proto_rawDescGZIP() []byte {
 	return file_mako_v2_project_agents_proto_rawDescData
 }
 
-var file_mako_v2_project_agents_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_mako_v2_project_agents_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_mako_v2_project_agents_proto_goTypes = []any{
 	(*ReadProjectAgents)(nil),     // 0: mako.v2.ReadProjectAgents
 	(*ProjectAgents)(nil),         // 1: mako.v2.ProjectAgents
@@ -1082,25 +1405,31 @@ var file_mako_v2_project_agents_proto_goTypes = []any{
 	(*Projects)(nil),              // 9: mako.v2.Projects
 	(*RelayAgentMessage)(nil),     // 10: mako.v2.RelayAgentMessage
 	(*RelaySpawnAgent)(nil),       // 11: mako.v2.RelaySpawnAgent
-	(*RelayStopAgent)(nil),        // 12: mako.v2.RelayStopAgent
-	(*SessionInfo)(nil),           // 13: mako.v2.SessionInfo
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
-	(*HLC)(nil),                   // 15: mako.v2.HLC
+	(*RelayPlanStart)(nil),        // 12: mako.v2.RelayPlanStart
+	(*PlannedStart)(nil),          // 13: mako.v2.PlannedStart
+	(*StartLaunch)(nil),           // 14: mako.v2.StartLaunch
+	(*RelayStopAgent)(nil),        // 15: mako.v2.RelayStopAgent
+	(*SessionInfo)(nil),           // 16: mako.v2.SessionInfo
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
+	(*HLC)(nil),                   // 18: mako.v2.HLC
 }
 var file_mako_v2_project_agents_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ProjectAgents.agents:type_name -> mako.v2.ProjectAgent
 	3,  // 1: mako.v2.ProjectAgents.messages:type_name -> mako.v2.AgentMessage
-	13, // 2: mako.v2.ProjectAgent.session:type_name -> mako.v2.SessionInfo
-	14, // 3: mako.v2.AgentMessage.created_at:type_name -> google.protobuf.Timestamp
+	16, // 2: mako.v2.ProjectAgent.session:type_name -> mako.v2.SessionInfo
+	17, // 3: mako.v2.AgentMessage.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 4: mako.v2.SessionMessages.messages:type_name -> mako.v2.AgentMessage
 	8,  // 5: mako.v2.SetProjects.projects:type_name -> mako.v2.ProjectScope
 	8,  // 6: mako.v2.Projects.projects:type_name -> mako.v2.ProjectScope
-	15, // 7: mako.v2.RelayAgentMessage.seen_removal:type_name -> mako.v2.HLC
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	18, // 7: mako.v2.RelayAgentMessage.seen_removal:type_name -> mako.v2.HLC
+	18, // 8: mako.v2.RelaySpawnAgent.seen_removal:type_name -> mako.v2.HLC
+	14, // 9: mako.v2.RelaySpawnAgent.launch:type_name -> mako.v2.StartLaunch
+	14, // 10: mako.v2.PlannedStart.launch:type_name -> mako.v2.StartLaunch
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_project_agents_proto_init() }
@@ -1116,7 +1445,7 @@ func file_mako_v2_project_agents_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_project_agents_proto_rawDesc), len(file_mako_v2_project_agents_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

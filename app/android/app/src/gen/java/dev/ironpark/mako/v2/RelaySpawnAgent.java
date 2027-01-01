@@ -32,7 +32,9 @@ public  final class RelaySpawnAgent extends
     name_ = "";
     prompt_ = "";
     folder_ = "";
+    fromProject_ = "";
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -634,6 +636,227 @@ public  final class RelaySpawnAgent extends
     checkByteStringIsUtf8(value);
     folder_ = value.toStringUtf8();
 
+  }
+
+  public static final int FROM_PROJECT_FIELD_NUMBER = 10;
+  private java.lang.String fromProject_;
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @return The fromProject.
+   */
+  @java.lang.Override
+  public java.lang.String getFromProject() {
+    return fromProject_;
+  }
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @return The bytes for fromProject.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getFromProjectBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(fromProject_);
+  }
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @param value The fromProject to set.
+   */
+  private void setFromProject(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    fromProject_ = value;
+  }
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   */
+  private void clearFromProject() {
+
+    fromProject_ = getDefaultInstance().getFromProject();
+  }
+  /**
+   * <pre>
+   * from_project is the caller's AgentProject.key when the user let it start an
+   * agent in another project, whose own key is then scope (revision 117).
+   * </pre>
+   *
+   * <code>string from_project = 10 [json_name = "fromProject"];</code>
+   * @param value The bytes for fromProject to set.
+   */
+  private void setFromProjectBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    fromProject_ = value.toStringUtf8();
+
+  }
+
+  public static final int SEEN_REMOVAL_FIELD_NUMBER = 11;
+  private dev.ironpark.mako.v2.HLC seenRemoval_;
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSeenRemoval() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.HLC getSeenRemoval() {
+    return seenRemoval_ == null ? dev.ironpark.mako.v2.HLC.getDefaultInstance() : seenRemoval_;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   */
+  private void setSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+    java.util.Objects.requireNonNull(value);
+    seenRemoval_ = value;
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+    java.util.Objects.requireNonNull(value);
+    if (seenRemoval_ != null &&
+        seenRemoval_ != dev.ironpark.mako.v2.HLC.getDefaultInstance()) {
+      seenRemoval_ =
+        dev.ironpark.mako.v2.HLC.newBuilder(seenRemoval_).mergeFrom(value).buildPartial();
+    } else {
+      seenRemoval_ = value;
+    }
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the user last took that back, of agent_links, as far as
+   * the caller's node knows; unset for never. The target node refuses the start
+   * when it knows of a later one.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+   */
+  private void clearSeenRemoval() {
+    seenRemoval_ = null;
+    bitField0_ = (bitField0_ & ~0x00000001);
+  }
+
+  public static final int LAUNCH_FIELD_NUMBER = 12;
+  private dev.ironpark.mako.v2.StartLaunch launch_;
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   */
+  @java.lang.Override
+  public boolean hasLaunch() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.StartLaunch getLaunch() {
+    return launch_ == null ? dev.ironpark.mako.v2.StartLaunch.getDefaultInstance() : launch_;
+  }
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   */
+  private void setLaunch(dev.ironpark.mako.v2.StartLaunch value) {
+    java.util.Objects.requireNonNull(value);
+    launch_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeLaunch(dev.ironpark.mako.v2.StartLaunch value) {
+    java.util.Objects.requireNonNull(value);
+    if (launch_ != null &&
+        launch_ != dev.ironpark.mako.v2.StartLaunch.getDefaultInstance()) {
+      launch_ =
+        dev.ironpark.mako.v2.StartLaunch.newBuilder(launch_).mergeFrom(value).buildPartial();
+    } else {
+      launch_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * launch is what the user allowed, as the target node planned it. It refuses
+   * the start when it would run another.
+   * </pre>
+   *
+   * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+   */
+  private void clearLaunch() {
+    launch_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
   }
 
   public static dev.ironpark.mako.v2.RelaySpawnAgent parseFrom(
@@ -1362,6 +1585,240 @@ public  final class RelaySpawnAgent extends
       return this;
     }
 
+    /**
+     * <pre>
+     * from_project is the caller's AgentProject.key when the user let it start an
+     * agent in another project, whose own key is then scope (revision 117).
+     * </pre>
+     *
+     * <code>string from_project = 10 [json_name = "fromProject"];</code>
+     * @return The fromProject.
+     */
+    @java.lang.Override
+    public java.lang.String getFromProject() {
+      return instance.getFromProject();
+    }
+    /**
+     * <pre>
+     * from_project is the caller's AgentProject.key when the user let it start an
+     * agent in another project, whose own key is then scope (revision 117).
+     * </pre>
+     *
+     * <code>string from_project = 10 [json_name = "fromProject"];</code>
+     * @return The bytes for fromProject.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getFromProjectBytes() {
+      return instance.getFromProjectBytes();
+    }
+    /**
+     * <pre>
+     * from_project is the caller's AgentProject.key when the user let it start an
+     * agent in another project, whose own key is then scope (revision 117).
+     * </pre>
+     *
+     * <code>string from_project = 10 [json_name = "fromProject"];</code>
+     * @param value The fromProject to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFromProject(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setFromProject(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * from_project is the caller's AgentProject.key when the user let it start an
+     * agent in another project, whose own key is then scope (revision 117).
+     * </pre>
+     *
+     * <code>string from_project = 10 [json_name = "fromProject"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearFromProject() {
+      copyOnWrite();
+      instance.clearFromProject();
+      return this;
+    }
+    /**
+     * <pre>
+     * from_project is the caller's AgentProject.key when the user let it start an
+     * agent in another project, whose own key is then scope (revision 117).
+     * </pre>
+     *
+     * <code>string from_project = 10 [json_name = "fromProject"];</code>
+     * @param value The bytes for fromProject to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFromProjectBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setFromProjectBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSeenRemoval() {
+      return instance.hasSeenRemoval();
+    }
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.HLC getSeenRemoval() {
+      return instance.getSeenRemoval();
+    }
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    public Builder setSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+      copyOnWrite();
+      instance.setSeenRemoval(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    public Builder setSeenRemoval(
+        dev.ironpark.mako.v2.HLC.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSeenRemoval(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    public Builder mergeSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+      copyOnWrite();
+      instance.mergeSeenRemoval(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * seen_removal is when the user last took that back, of agent_links, as far as
+     * the caller's node knows; unset for never. The target node refuses the start
+     * when it knows of a later one.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 11 [json_name = "seenRemoval"];</code>
+     */
+    public Builder clearSeenRemoval() {  copyOnWrite();
+      instance.clearSeenRemoval();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    @java.lang.Override
+    public boolean hasLaunch() {
+      return instance.hasLaunch();
+    }
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.StartLaunch getLaunch() {
+      return instance.getLaunch();
+    }
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    public Builder setLaunch(dev.ironpark.mako.v2.StartLaunch value) {
+      copyOnWrite();
+      instance.setLaunch(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    public Builder setLaunch(
+        dev.ironpark.mako.v2.StartLaunch.Builder builderForValue) {
+      copyOnWrite();
+      instance.setLaunch(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    public Builder mergeLaunch(dev.ironpark.mako.v2.StartLaunch value) {
+      copyOnWrite();
+      instance.mergeLaunch(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * launch is what the user allowed, as the target node planned it. It refuses
+     * the start when it would run another.
+     * </pre>
+     *
+     * <code>.mako.v2.StartLaunch launch = 12 [json_name = "launch"];</code>
+     */
+    public Builder clearLaunch() {  copyOnWrite();
+      instance.clearLaunch();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.RelaySpawnAgent)
   }
   @java.lang.Override
@@ -1378,6 +1835,7 @@ public  final class RelaySpawnAgent extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "scope_",
             "parentSessionId_",
@@ -1387,10 +1845,14 @@ public  final class RelaySpawnAgent extends
             "name_",
             "prompt_",
             "folder_",
+            "fromProject_",
+            "seenRemoval_",
+            "launch_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0208";
+              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0208\n\u0208\u000b\u1009" +
+              "\u0000\f\u1009\u0001";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

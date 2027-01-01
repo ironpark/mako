@@ -401,7 +401,7 @@ func TestAStartAskedForAsItIsAllowed(t *testing.T) {
 	}
 	startIn(t, d, a, in)
 	answerCard(t, d, a, protocol.DecisionAllow, linkAllowSession, "")
-	if _, asked, err := d.askToStart(d.projectAgents.peer(a.ID()), plan); asked || err != nil || a.Info().GetApproval() != nil {
+	if _, asked, err := d.askToStart(d.projectAgents.peer(a.ID()), plan, "api"); asked || err != nil || a.Info().GetApproval() != nil {
 		t.Errorf("asked %v, %v, with the card %v", asked, err, a.Info().GetApproval())
 	}
 }

@@ -269,7 +269,9 @@
     <string name="project_message_note">对方的智能体可以回复。它不能读取、监视或停止对方。选择“始终”后，两个项目的所有智能体都可以在你的所有计算机上互发消息。</string>
     <string name="notice_project_start">%1$s 想在另一个项目中启动智能体</string>
     <string name="project_start_title">允许此智能体在项目 %1$s 中启动另一个智能体吗？</string>
+    <string name="project_start_node">在 %1$s 上运行</string>
     <string name="project_start_worktree">在新的工作树中</string>
+    <string name="project_start_base">基于 %1$s</string>
     <string name="project_start_yolo">运行时不会询问你</string>
     <string name="project_start_sandboxed">在沙盒中</string>
     <string name="project_start_note">它会在那里执行此任务，启动它的智能体可以读取它、向它发送消息并停止它。选择“始终”后，此项目的所有智能体都可以在你的所有计算机上在那里启动智能体。</string>

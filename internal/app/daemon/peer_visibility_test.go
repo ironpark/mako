@@ -1109,6 +1109,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		// Direct-SSH node/session targeted RPCs (must fail with errPeerSSHHostDenied)
 		protocol.TypeRelayAgentMessage:       {body: &protocol.RelayAgentMessage{ToSessionId: sshID, Text: "x"}, expectDeny: true},
 		protocol.TypeRelaySpawnAgent:         {body: &protocol.RelaySpawnAgent{ParentSessionId: sshID, ParentNodeId: sshNode}, expectDeny: true},
+		protocol.TypeRelayPlanStart:          {body: &protocol.RelayPlanStart{ParentSessionId: sshID, ParentNodeId: sshNode}, expectDeny: true},
 		protocol.TypeRelayStopAgent:          {body: &protocol.RelayStopAgent{SessionId: sshID, ParentNodeId: sshNode}, expectDeny: true},
 		protocol.TypeWatchChat:               {body: &protocol.WatchChat{SessionId: sshID}, expectDeny: true},
 		protocol.TypeWatchMessages:           {body: &protocol.WatchMessages{SessionId: sshID}, expectDeny: true},

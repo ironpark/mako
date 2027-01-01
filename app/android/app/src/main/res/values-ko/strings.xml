@@ -269,7 +269,9 @@
     <string name="project_message_note">그쪽 에이전트가 답장할 수 있습니다. 이 에이전트가 그들을 읽거나 지켜보거나 멈출 수는 없습니다. ‘항상’을 고르면 모든 컴퓨터에서 두 프로젝트의 모든 에이전트가 서로 메시지를 보낼 수 있습니다.</string>
     <string name="notice_project_start">%1$s: 다른 프로젝트에서 에이전트 시작 승인 요청</string>
     <string name="project_start_title">이 에이전트가 %1$s 프로젝트에서 다른 에이전트를 시작하게 할까요?</string>
+    <string name="project_start_node">%1$s에서 실행</string>
     <string name="project_start_worktree">새 워크트리에서 실행</string>
+    <string name="project_start_base">%1$s에서 분기</string>
     <string name="project_start_yolo">묻지 않고 실행합니다</string>
     <string name="project_start_sandboxed">샌드박스 안에서 실행</string>
     <string name="project_start_note">그곳에서 이 작업을 하며, 시작한 에이전트가 읽고, 메시지를 보내고, 멈출 수 있습니다. ‘항상’을 고르면 모든 컴퓨터에서 이 프로젝트의 모든 에이전트가 그곳에서 에이전트를 시작할 수 있습니다.</string>

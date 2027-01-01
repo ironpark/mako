@@ -412,6 +412,10 @@ message Envelope {
 
     // An attached session's stream, besides those from 40 on.
     PauseOutput pause_output = 315;
+
+    // What an agent would be started as on another node (revision 117).
+    RelayPlanStart relay_plan_start = 316;
+    PlannedStart planned_start = 317;
   }
 }
 

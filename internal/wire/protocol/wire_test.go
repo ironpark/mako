@@ -35,7 +35,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeRunAgentPrompt, TypeAgentPromptResult, TypeListProviders, TypeProviders, TypeProviderAction, TypeRunDecision, TypeDecisionResult,
 		TypeSyncPluginDB, TypePluginSyncBundle,
 		TypeSyncPluginConfig, TypePluginConfigSyncState, TypeSyncAgentConfig, TypeAgentSyncState,
-		TypeRelaySpawnAgent, TypeRelayStopAgent,
+		TypeRelaySpawnAgent, TypeRelayStopAgent, TypeRelayPlanStart, TypePlannedStart,
 		TypeReadAccountUsage, TypeAccountUsage, TypeRewindSession,
 		TypeGoalAction,
 		TypeListRoutines, TypeRoutines, TypeRoutineAction,

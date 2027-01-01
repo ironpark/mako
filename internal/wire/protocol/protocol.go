@@ -259,6 +259,8 @@ const (
 	TypeWatchActionPrompts            Type = "watch_action_prompts"
 	TypeActionPromptEvent             Type = "action_prompt_event"
 	TypeAnswerActionPrompt            Type = "answer_action_prompt"
+	TypeRelayPlanStart                Type = "relay_plan_start"
+	TypePlannedStart                  Type = "planned_start"
 	TypeAnswerActionPromptResult      Type = "answer_action_prompt_result"
 )
 
@@ -647,6 +649,10 @@ const (
 	// CodeBusy is a move of a session refused because something in it is at
 	// work, which the move would cut off: asked again later, it may go.
 	CodeBusy = "busy"
+	// CodeCallerUnknown is a start for an agent of another node that the node
+	// asked does not know as running in that project: one just started may be
+	// heard of in a moment.
+	CodeCallerUnknown = "caller_unknown"
 	// CodeNodeUnreachable is a request a daemon could not pass on to the
 	// node it names, or had no answer to from it: see NodeUnreachable.
 	// Asked again, it may go: the link is made anew meanwhile.

@@ -70,7 +70,6 @@ type projectAgents struct {
 type remoteChild struct {
 	info      *protocol.SessionInfo
 	parentID  string
-	scope     string
 	spawnedAt time.Time
 }
 
@@ -82,7 +81,7 @@ func (p *projectAgents) setParentNode(id, parentNode string) {
 	p.mu.Unlock()
 }
 
-func (p *projectAgents) recordRemoteChild(info *protocol.SessionInfo, parentID, scope string) {
+func (p *projectAgents) recordRemoteChild(info *protocol.SessionInfo, parentID string) {
 	if info == nil || info.GetId() == "" {
 		return
 	}
@@ -95,7 +94,6 @@ func (p *projectAgents) recordRemoteChild(info *protocol.SessionInfo, parentID, 
 	p.remoteChildren[info.GetId()] = &remoteChild{
 		info:      proto.CloneOf(info),
 		parentID:  parentID,
-		scope:     scope,
 		spawnedAt: time.Now(),
 	}
 }
@@ -110,12 +108,13 @@ func (p *projectAgents) remoteChild(id string) (*remoteChild, bool) {
 	return &remoteChild{
 		info:      proto.CloneOf(rc.info),
 		parentID:  rc.parentID,
-		scope:     rc.scope,
 		spawnedAt: rc.spawnedAt,
 	}, true
 }
 
-func (p *projectAgents) remoteChildrenForScope(scope string) []*protocol.SessionInfo {
+// justSpawned are the agents spawned on other nodes lately, which the state of
+// those may not tell of yet.
+func (p *projectAgents) justSpawned() []*protocol.SessionInfo {
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -125,9 +124,7 @@ func (p *projectAgents) remoteChildrenForScope(scope string) []*protocol.Session
 			delete(p.remoteChildren, id)
 			continue
 		}
-		if rc.scope == scope {
-			out = append(out, proto.CloneOf(rc.info))
-		}
+		out = append(out, proto.CloneOf(rc.info))
 	}
 	return out
 }

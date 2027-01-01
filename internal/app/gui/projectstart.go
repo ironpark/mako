@@ -27,6 +27,7 @@ const (
 type projectStartRequest struct {
 	Project  string `json:"project"`
 	From     string `json:"from_project"`
+	Node     string `json:"node"` // the one it runs on, when that is another
 	Folder   string `json:"folder"`
 	Agent    string `json:"agent"`
 	Profile  string `json:"profile"`
@@ -68,8 +69,15 @@ func (r projectStartRequest) facts() [][2]string {
 		{T("Agent"), join(r.Agent, r.Profile, r.Model, r.Effort)},
 		{T("Folder"), r.Folder},
 	}...)
+	if r.Node != "" {
+		out = append(out, [2]string{T("Node"), r.Node})
+	}
 	if r.Worktree {
-		out = append(out, [2]string{T("Worktree"), join(T("A new one"), r.Branch, r.Base)})
+		from := ""
+		if r.Base != "" {
+			from = Tf("from %s", r.Base)
+		}
+		out = append(out, [2]string{T("Worktree"), join(T("A new one"), r.Branch, from)})
 	}
 	if r.Yolo {
 		out = append(out, [2]string{T("YOLO"), T("Runs without asking you")})
