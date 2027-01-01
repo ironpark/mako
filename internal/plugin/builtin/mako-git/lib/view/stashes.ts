@@ -144,11 +144,7 @@ export function renderStashesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
     }
   }
   if (list.length > shown.length) {
-    rows.push(ui.text(t("{count} more stashes", { count: list.length - shown.length }), {
-      key: "stashes-more",
-      size: "small",
-      tone: "muted",
-    }));
+    rows.push(listNote(ui, "stashes-more", t("{count} more stashes", { count: list.length - shown.length })));
   }
 
   return ui.column([

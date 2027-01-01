@@ -226,9 +226,9 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 			}
 		}
 		if variant == "underline" {
-			tabs := &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright, rule: skin.Border, bleed: 8,
-				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w")}
-			return widget.Column(widget.Padding(surface.Widget(tabs), 0, 8), hline()).Stretch()
+			tabs := &tabStrip{tabs: btns, active: picked, gap: 2, pad: 8, line: skin.AccentBright, rule: skin.Border,
+				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w"), y: v.form.motion(id + "#tab-y")}
+			return widget.Column(surface.Widget(tabs), hline()).Stretch()
 		}
 		tabs := widget.Row(btns...).Gap(4).Align(widget.AlignCenter)
 		strip := widget.HugX(widget.Scroll(tabs).Horizontal().Bar(color.Transparent))
