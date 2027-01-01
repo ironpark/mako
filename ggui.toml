@@ -5,7 +5,7 @@
 [app]
 name = "mako"
 id = "dev.ironpark.mako"
-version = "0.40.0"
+version = "0.40.1"
 package = "./cmd/mako-gui"
 icon = "app/icon.png"
 

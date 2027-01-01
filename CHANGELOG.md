@@ -2,6 +2,14 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.40.1] — 2027-01-01
+
+### Multi-hop relayed computers on Android and daemon
+
+- Fixed starting a new session on a relayed computer in the Android app: opening **New session here** from a relayed computer now keeps that computer selected instead of falling back to a directly linked peer, and relayed computers are selectable in the computer picker (labeled with their relay path).
+- Enabled relayed computers consistently across Android **Account usage**, **Routines**, **Search**, project session launch actions, multi-node indicators and the background connection count.
+- Backfilled missing relayed node agents, projects and protocol revision during daemon peer merges even when a local mDNS or untrusted sighting carried a newer timestamp, and fired watch updates when relayed metadata arrives.
+
 ## [v0.40.0] — 2027-01-01
 
 ### Agents across projects and computers
@@ -408,7 +416,8 @@ Update every computer to get all of this. Those still on an older version keep w
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.40.1...HEAD
+[v0.40.1]: https://github.com/ironpark/mako/releases/tag/v0.40.1
 [v0.40.0]: https://github.com/ironpark/mako/releases/tag/v0.40.0
 [v0.39.0]: https://github.com/ironpark/mako/releases/tag/v0.39.0
 [v0.38.0]: https://github.com/ironpark/mako/releases/tag/v0.38.0
