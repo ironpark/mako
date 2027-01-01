@@ -274,6 +274,7 @@
     <string name="project_start_title">Darf dieser Agent einen weiteren im Projekt %1$s starten?</string>
     <string name="project_start_node">Auf %1$s</string>
     <string name="project_start_worktree">In einem neuen Worktree</string>
+    <string name="project_start_base">von %1$s</string>
     <string name="project_start_yolo">Läuft, ohne dich zu fragen</string>
     <string name="project_start_sandboxed">In einer Sandbox</string>
     <string name="project_start_note">Er arbeitet dort an dieser Aufgabe, und der startende Agent kann ihn lesen, ihm schreiben und ihn stoppen. „Immer“ lässt alle Agenten dieses Projekts dort Agenten starten, auf allen deinen Computern.</string>

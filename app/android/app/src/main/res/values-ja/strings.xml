@@ -271,6 +271,7 @@
     <string name="project_start_title">このエージェントにプロジェクト %1$s での別のエージェントの起動を許可しますか？</string>
     <string name="project_start_node">%1$s で実行</string>
     <string name="project_start_worktree">新しいワークツリーで実行</string>
+    <string name="project_start_base">%1$s から</string>
     <string name="project_start_yolo">確認なしで実行します</string>
     <string name="project_start_sandboxed">サンドボックス内</string>
     <string name="project_start_note">そこでこの作業を行い、起動したエージェントはそれを読み取り、メッセージを送り、停止できます。「常に」を選ぶと、すべてのコンピューターでこのプロジェクトの全エージェントがそこでエージェントを起動できます。</string>

@@ -277,6 +277,7 @@
     <string name="project_start_title">¿Permitir que este agente inicie otro en el proyecto %1$s?</string>
     <string name="project_start_node">En %1$s</string>
     <string name="project_start_worktree">En un worktree nuevo</string>
+    <string name="project_start_base">desde %1$s</string>
     <string name="project_start_yolo">Se ejecuta sin preguntarte</string>
     <string name="project_start_sandboxed">En un sandbox</string>
     <string name="project_start_note">Trabaja allí en esta tarea, y el agente que lo inicia puede leerlo, escribirle y detenerlo. «Siempre» permite que todos los agentes de este proyecto inicien agentes allí, en todos tus equipos.</string>

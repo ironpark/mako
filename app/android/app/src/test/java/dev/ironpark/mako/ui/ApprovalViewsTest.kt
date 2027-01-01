@@ -51,7 +51,13 @@ class ApprovalViewsTest {
     @Test
     fun aStartSaysWhatWouldRun() {
         val got = start("""{"folder":"/src/api","node":"server","agent":"claude","model":"opus","effort":null,"name":null,"sandbox":"off","task":"Review"}""")
-        assertEquals(HeldStart("/src/api", "server", "claude · opus", "", null, false, "", "Review"), got)
+        assertEquals(HeldStart("/src/api", "server", "claude · opus", "", false, "", "", false, "", "Review"), got)
+    }
+
+    @Test
+    fun aStartTellsTheBranchOfItsWorktreeFromItsBase() {
+        val got = start("""{"folder":"/src/api","agent":"claude","worktree":true,"base":"main","task":"Review"}""")
+        assertEquals(HeldStart("/src/api", "", "claude", "", true, "", "main", false, "", "Review"), got)
     }
 
     @Test

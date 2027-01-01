@@ -276,6 +276,7 @@
     <string name="project_start_title">Let this agent start another in project %1$s?</string>
     <string name="project_start_node">On %1$s</string>
     <string name="project_start_worktree">In a new worktree</string>
+    <string name="project_start_base">from %1$s</string>
     <string name="project_start_yolo">Runs without asking you</string>
     <string name="project_start_sandboxed">Sandboxed</string>
     <string name="project_start_note">It works there on this task, and the agent that starts it can read, message and stop it. Always lets every agent of this project start agents there, on all your computers.</string>

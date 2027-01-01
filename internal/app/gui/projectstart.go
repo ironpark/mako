@@ -73,7 +73,11 @@ func (r projectStartRequest) facts() [][2]string {
 		out = append(out, [2]string{T("Node"), r.Node})
 	}
 	if r.Worktree {
-		out = append(out, [2]string{T("Worktree"), join(T("A new one"), r.Branch, r.Base)})
+		from := ""
+		if r.Base != "" {
+			from = Tf("from %s", r.Base)
+		}
+		out = append(out, [2]string{T("Worktree"), join(T("A new one"), r.Branch, from)})
 	}
 	if r.Yolo {
 		out = append(out, [2]string{T("YOLO"), T("Runs without asking you")})

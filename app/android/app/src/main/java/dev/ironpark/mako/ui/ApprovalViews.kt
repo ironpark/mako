@@ -279,7 +279,7 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
 }
 
 /** What an agent would start in another project: where, on what, and with which task. */
-internal data class HeldStart(val folder: String, val node: String, val agent: String, val name: String, val worktree: String?, val yolo: Boolean, val sandbox: String, val task: String)
+internal data class HeldStart(val folder: String, val node: String, val agent: String, val name: String, val worktree: Boolean, val branch: String, val base: String, val yolo: Boolean, val sandbox: String, val task: String)
 
 /** The string at key, empty when there is none: optString says "null" for a null. */
 private fun JSONObject.text(key: String): String = opt(key) as? String ?: ""
@@ -290,7 +290,7 @@ internal fun Approval.heldStart(): HeldStart? = runCatching {
     for (key in listOf("folder", "agent", "task")) if (o.text(key).isEmpty()) return null
     HeldStart(
         o.getString("folder"), o.text("node"), listOf("agent", "profile", "model", "effort").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
-        o.text("name"), listOf("branch", "base").map { o.text(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
+        o.text("name"), o.optBoolean("worktree"), o.text("branch"), o.text("base"),
         o.optBoolean("yolo"), o.text("sandbox").takeIf { it != "off" }.orEmpty(), o.getString("task"),
     )
 }.getOrNull()
@@ -311,7 +311,8 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
             Text(start.agent, style = MaterialTheme.typography.labelMedium)
             if (start.node.isNotEmpty()) Text(stringResource(R.string.project_start_node, start.node), style = MaterialTheme.typography.labelMedium)
             Text(start.folder, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
-            if (start.worktree != null) Text(listOf(stringResource(R.string.project_start_worktree), start.worktree).filter { it.isNotEmpty() }.joinToString(": "), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
+            val from = if (start.base.isEmpty()) "" else stringResource(R.string.project_start_base, start.base)
+            if (start.worktree) Text(listOf(stringResource(R.string.project_start_worktree), start.branch, from).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
             if (start.yolo) Text(stringResource(R.string.project_start_yolo), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
             if (start.sandbox.isNotEmpty()) Text(stringResource(R.string.project_start_sandboxed) + ": " + start.sandbox, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
             Text(start.task, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
