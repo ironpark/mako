@@ -127,10 +127,11 @@ type otherAgent struct {
 	ID        string `json:"id"`
 	Agent     string `json:"agent"`
 	Name      string `json:"name,omitempty"`
+	Node      string `json:"node,omitempty" jsonschema:"The node it is on, when that is another."`
 	Messaging bool   `json:"messaging"`
 }
 type listAgentsArgs struct {
-	OtherProjects bool `json:"other_projects,omitempty" jsonschema:"Also list the agents of this node's other projects that take messages. The user is asked before the first message to a project is delivered."`
+	OtherProjects bool `json:"other_projects,omitempty" jsonschema:"Also list the agents of other projects that take messages, on this node and others. The user is asked before the first message to a project is delivered."`
 }
 type spawnAgentArgs struct {
 	Agent    string `json:"agent,omitempty" jsonschema:"Agent to launch; defaults to this session's agent. Use list_agent_profiles for spawnable choices on the target node."`

@@ -103,7 +103,7 @@ func RunAgentMsg(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "list":
 		fs := flag.NewFlagSet("mako-msg list", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		others := fs.Bool("other-projects", false, "also list the agents of this node's other projects that take messages")
+		others := fs.Bool("other-projects", false, "also list the agents of other projects that take messages, on this node and others")
 		pos, err := parseInterleavedAgentFlags(fs, rest)
 		if err != nil {
 			return 2

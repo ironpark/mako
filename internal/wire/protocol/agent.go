@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionAgentLinks
+const Revision = RevisionAgentProjects
+
+// RevisionAgentProjects adds SessionInfo.agent_project, and
+// RelayAgentMessage.to_project and seen_removal: agents of different projects
+// write to each other across nodes once the user allows it.
+const RevisionAgentProjects = 115
 
 // RevisionAgentLinks adds WorkspaceState.agent_links and approvals of kind
 // ToolProjectMessage. An older daemon drops the links from an edit.

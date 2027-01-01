@@ -318,6 +318,7 @@ type OtherAgent struct {
 	ID        string `json:"id"`
 	Agent     string `json:"agent"`
 	Name      string `json:"name,omitempty"`
+	Node      string `json:"node,omitempty"`
 	Messaging bool   `json:"messaging"`
 }
 

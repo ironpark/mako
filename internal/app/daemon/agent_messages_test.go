@@ -612,7 +612,7 @@ func FuzzAgentMessagesCachedMarshal(f *testing.F) {
 					}
 				}
 			case 3:
-				if err := store.relayed(agentMessage{From: "s1", To: "remote", Text: sampleText}, "/proj"); err != nil {
+				if err := store.relayed(agentMessage{From: "s1", To: "remote", Text: sampleText}, messageEnds{from: "/proj", to: "/proj"}); err != nil {
 					t.Fatal(err)
 				}
 			case 4:

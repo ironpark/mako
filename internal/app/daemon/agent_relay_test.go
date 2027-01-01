@@ -37,8 +37,8 @@ func messagingSession(t *testing.T, d *Daemon, id, project string) (*session.Ses
 }
 
 // The agents of one project on two nodes list and message each other, and
-// the message names its sender's node; an agent of another project stays
-// out of reach.
+// the message names its sender's node; an agent of another project is not
+// reached without the user.
 func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 	a := meshDaemon(t, "relay-a")
 	b := meshDaemon(t, "relay-b", p2pAddr(a))
@@ -81,11 +81,14 @@ func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 		t.Fatalf("monitor %v %v", agents, err)
 	}
 
-	// Another project on b: the agent there is not a.'s to reach.
+	// Another project on b: the agent there is a's to reach only once the
+	// user allows it.
 	b.projects.set([]*protocol.ProjectScope{{Id: "other", Paths: []string{mustSession(t, b, "web-agent").Info().GetProject()}}})
-	waitFor(t, "the agent's project to change", func() bool { return a.remoteAgent("project:product", "web-agent") == nil })
-	if _, err := a.sendAgentMessage(ctx, server, "web-agent", "still there?"); err == nil {
-		t.Fatal("reached an agent of another project")
+	waitFor(t, "the agent's project to change", func() bool {
+		return a.remoteAgent("project:product", "web-agent") == nil && a.meshAgent("web-agent").GetAgentMessaging()
+	})
+	if msg, err := a.sendAgentMessage(ctx, server, "web-agent", "still there?"); err != nil || msg.State != messageHeld {
+		t.Fatalf("reached an agent of another project without the user: %+v, %v", msg, err)
 	}
 	if _, err := b.takeRelayedMessage(ctx, &protocol.RelayAgentMessage{FromSessionId: "server-agent", ToSessionId: "web-agent", Text: "forged", Scope: "project:other"}); err == nil {
 		t.Fatal("took a message from an agent of another project")
@@ -189,7 +192,7 @@ func TestAgentsOfClonesOfOneRepositoryMessageAcrossNodes(t *testing.T) {
 	waitFor(t, "both nodes' clones", func() bool {
 		ra := a.remoteAgent(scope, "web-agent")
 		rb := b.remoteAgent(scope, "server-agent")
-		return ra != nil && ra.GetAgentMessaging() && rb != nil && rb.GetAgentMessaging()
+		return ra != nil && ra.GetAgentMessaging() && rb != nil && rb.GetAgentMessaging() && a.meshAgent("other-agent").GetAgentMessaging()
 	})
 	if a.remoteAgent(scope, "other-agent") != nil {
 		t.Fatal("an agent of another repository is listed")
@@ -202,8 +205,8 @@ func TestAgentsOfClonesOfOneRepositoryMessageAcrossNodes(t *testing.T) {
 	if inbox, _ := b.projectAgents.messages.pending("web-agent"); len(inbox) != 1 || inbox[0].Text != "the API changed" {
 		t.Fatalf("inbox %+v", inbox)
 	}
-	if _, err := a.sendAgentMessage(ctx, server, "other-agent", "hello"); err == nil {
-		t.Fatal("reached an agent of another repository")
+	if msg, err := a.sendAgentMessage(ctx, server, "other-agent", "hello"); err != nil || msg.State != messageHeld {
+		t.Fatalf("reached an agent of another repository without the user: %+v, %v", msg, err)
 	}
 }
 

@@ -61,7 +61,7 @@ mako-plugin call <plugin-id> <tool-id> --json '{"key":"value"}'
 ## 3. Inter-Agent Messaging CLI (`mako-msg`)
 
 ```bash
-mako-msg list [--other-projects]                         # list active and saved agents in this project (and those of other projects on this node)
+mako-msg list [--other-projects]                         # list active and saved agents in this project (and those of other projects)
 mako-msg profiles [--node <node-id>]                     # list spawnable agent profiles
 mako-msg send <to-session-id> <message...>               # send a message (or '-' for stdin)
 mako-msg read [--after <id>] [--ack <id>] [--limit <n>]  # read pending inbox messages

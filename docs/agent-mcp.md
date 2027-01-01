@@ -17,7 +17,7 @@ receive these tools.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_agents` | Optional `other_projects` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. With `other_projects: true`, also the agents of this node's other projects that take messages; see [Messages to another project](#messages-to-another-project). |
+| `list_agents` | Optional `other_projects` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. With `other_projects: true`, also the agents of other projects that take messages, on this node and others; see [Messages to another project](#messages-to-another-project). |
 | `list_agent_profiles` | Optional `node` | Only the spawnable agent configurations and profile presets on this node (or on another node of this project when `node` is specified), plus other project `nodes` and their presets. |
 | `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
 | `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. A message to an agent of another project may wait for the user first; see [Messages to another project](#messages-to-another-project). |
@@ -433,11 +433,11 @@ through nodes that do. A folder outside such a project is one node's only.
 
 ### Messages to another project
 
-An agent can also write to one of another project on its node, once the user
-allows it. `list_agents` with `other_projects: true` (`mako-msg list
+An agent can also write to one of another project, on its node or another, once
+the user allows it. `list_agents` with `other_projects: true` (`mako-msg list
 --other-projects`) lists them in `other_projects`: each project's `name`,
 whether messages to it are `allowed` already, and of each agent that takes
-messages its `id`, `agent` and `messaging`. Its `name` is there only when the
+messages its `id`, `agent`, `messaging` and, on another node, its `node`. Its `name` is there only when the
 user gave it, as one that Mako or the agent made up says what the agent works
 on.
 
@@ -464,13 +464,22 @@ A permission is for messages alone: an agent reads, watches and stops none of
 another project. Removing a pair in Settings also ends what the user allowed
 single sessions of the two projects, and withdraws the messages no agent has
 been given yet, which their recipient then finds in no inbox or history, and
-their sender with the state `withdrawn`. One already handed to an agent stays
-with it.
+their sender with the state `withdrawn`, or still `relayed` when it was to
+another node. One already handed to an agent stays with it.
 
 A sandboxed agent writes only to agents of its project no less confined than
 itself, and to the one that started it. It is told of no other project, and the user is not
 asked to let it out. So an agent outside a sandbox can write to a sandboxed one
 of another project, which then cannot answer.
+
+Between two nodes, a message goes as one within a project does: both must let
+each other in, share their workspace, by which each hears of a pair taken back,
+and run a Mako that knows of this, or the agents there are not listed. The
+recipient's node refuses it if the pair was taken back in the meantime, and
+otherwise lets its agents answer without asking again. What the user allowed
+waits up to a minute for a node that is away, and the agent is told of what was
+not sent. It is not sent either to an agent that has moved to another project
+since the user was asked.
 
 ## Reading another agent
 

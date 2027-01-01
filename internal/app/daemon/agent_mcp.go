@@ -586,14 +586,17 @@ func (d *Daemon) projectCaller(peer *agentPeer) (*session.Session, error) {
 
 // projectTarget is the session of this daemon's whose agent id is, when it
 // takes messages and the agent of session from, in scope, may write to it.
-func (d *Daemon) projectTarget(scope, from, id string) (*session.Session, error) {
+func (d *Daemon) projectTarget(by passage, scope, from, id string) (*session.Session, error) {
 	target := d.projectAgents.peer(id)
 	if target == nil {
 		return nil, errNotInProject
 	}
 	s, err := d.projectCaller(target)
-	if err != nil || !d.mayMessage(scope, from, s.Info()) {
+	if err != nil {
 		return nil, errNotInProject
+	}
+	if err := d.admits(by, scope, from, s.Info()); err != nil {
+		return nil, err
 	}
 	return s, nil
 }

@@ -237,12 +237,12 @@ internal fun ApprovalCard(
 }
 
 /** A message an agent wrote to one of another project: to whom, and what. */
-internal data class HeldMessage(val to: String, val text: String)
+internal data class HeldMessage(val to: String, val node: String, val text: String)
 
 /** The messages an approval holds for another project, in order. */
 internal fun Approval.heldMessages(): List<HeldMessage> = runCatching {
     val all = JSONObject(input).getJSONArray("messages")
-    List(all.length()) { i -> all.getJSONObject(i).let { HeldMessage(it.optString("name").ifEmpty { it.optString("to") }, it.optString("text")) } }
+    List(all.length()) { i -> all.getJSONObject(i).let { HeldMessage(it.optString("name").ifEmpty { it.optString("to") }, it.optString("node"), it.optString("text")) } }
 }.getOrDefault(emptyList())
 
 /**
@@ -259,7 +259,7 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
     WaitCard(s, stringResource(R.string.project_message_title, a.detail), onTerminal = null) {
         Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in held) Column(Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.project_message_to, m.to), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (m.node.isEmpty()) stringResource(R.string.project_message_to, m.to) else stringResource(R.string.project_message_to_on, m.to, m.node), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint)
                 Text(m.text, style = MaterialTheme.typography.bodyMedium)
             }
         }

@@ -17,7 +17,7 @@ import (
 func projectMessageApproval() *protocol.Approval {
 	return &protocol.Approval{
 		Id: "ask", Tool: "send_message", Kind: protocol.ToolProjectMessage, Detail: "api",
-		Input:   `{"project":"api","from_project":"web","messages":[{"to":"s1","name":"Backend","text":"Is /users paged?"},{"to":"s2","text":"And /teams?"}]}`,
+		Input:   `{"project":"api","from_project":"web","messages":[{"to":"s1","name":"Backend","text":"Is /users paged?"},{"to":"s2","node":"server","text":"And /teams?"}]}`,
 		Options: []*protocol.ApprovalOption{{Id: linkAllowAlways}},
 	}
 }
@@ -36,7 +36,7 @@ func TestProjectMessageCardSaysWhatGoesWhere(t *testing.T) {
 	p.Frame()
 	sem := p.Semantics().String()
 	for _, want := range []string{
-		Tf("Let this agent message project %s?", "api"), "Backend", "Is /users paged?", "s2", "And /teams?",
+		Tf("Let this agent message project %s?", "api"), "Backend", "Is /users paged?", Tf("%s on %s", "s2", "server"), "And /teams?",
 		T("Allow for this session"), T("Always allow"), T("Deny"),
 	} {
 		if !strings.Contains(sem, want) {
