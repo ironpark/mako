@@ -75,3 +75,50 @@ func TestPeerTableStripsSSHFeatures(t *testing.T) {
 		t.Fatalf("merge features = %v (ok=%v), want [other]", got.GetFeatures(), ok)
 	}
 }
+
+func TestMergeBackfillsMissingAgentsAndRevisionFromEarlierSighting(t *testing.T) {
+	p := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
+	// Local mDNS / untrusted direct sighting records B with current LastSeen
+	// but without agents or revision.
+	p.upsert(&protocol.Node{Id: "b", Addr: "10.0.0.2:4243", Source: "mdns"})
+
+	// Relay A gossips B with an earlier LastSeen timestamp, carrying B's
+	// agents, projects, and revision.
+	earlier := time.Now().Add(-5 * time.Second)
+	scope := &protocol.ProjectScope{Id: "p1", Name: "repo", Paths: []string{"/work/repo"}}
+	changed := p.merge(&protocol.Node{
+		Id:       "b",
+		Revision: protocol.Revision,
+		Agents:   []*protocol.AgentInfo{{Name: "claude"}, {Name: "shell"}},
+		Projects: []*protocol.ProjectScope{scope},
+		LastSeen: timestamppb.New(earlier),
+	})
+	if !changed {
+		t.Fatal("expected merge to report change when backfilling missing agents/revision")
+	}
+
+	got, ok := p.get("b")
+	if !ok {
+		t.Fatal("missing node b after merge")
+	}
+	if got.GetRevision() != protocol.Revision {
+		t.Fatalf("revision = %d, want %d", got.GetRevision(), protocol.Revision)
+	}
+	if len(got.GetAgents()) != 2 || got.GetAgents()[0].GetName() != "claude" {
+		t.Fatalf("agents = %+v, want [claude shell]", got.GetAgents())
+	}
+	if len(got.GetProjects()) != 1 || got.GetProjects()[0].GetId() != "p1" {
+		t.Fatalf("projects = %+v, want [p1]", got.GetProjects())
+	}
+
+	// Re-merging identical metadata with a newer LastSeen must not fire churn.
+	if p.merge(&protocol.Node{
+		Id:       "b",
+		Revision: protocol.Revision,
+		Agents:   []*protocol.AgentInfo{{Name: "claude"}, {Name: "shell"}},
+		Projects: []*protocol.ProjectScope{{Id: "p1", Name: "repo", Paths: []string{"/work/repo"}}},
+		LastSeen: timestamppb.New(time.Now().Add(time.Second)),
+	}) {
+		t.Fatal("heartbeat merge with identical metadata should not report change")
+	}
+}

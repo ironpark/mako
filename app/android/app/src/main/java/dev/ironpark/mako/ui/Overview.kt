@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.ironpark.mako.HeldAnswer
 import dev.ironpark.mako.Mesh
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.of
 import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.v2.JobProgress
@@ -55,7 +56,7 @@ internal class Overview(
     fun projectOf(s: SessionInfo): ProjectItem? = homes[s.id]
 
     /** Whether a session's computer tells it from the others: there is more than one. */
-    val manyNodes: Boolean = nodes.count { it.trustsUs } > 1 || sessions.map { it.nodeId }.distinct().size > 1
+    val manyNodes: Boolean = nodes.count { it.hasSessionRoute() } > 1 || sessions.map { it.nodeId }.distinct().size > 1
 }
 
 @Composable

@@ -1042,8 +1042,11 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 			// the same, made anew: linked, it says so itself.
 			d.link(other)
 		}
+		mergedNodes := false
 		for _, other := range d.known.Hear(from.ID.String(), node.GetRevision(), st.GetPeers()) {
-			d.peers.merge(other)
+			if d.peers.merge(other) {
+				mergedNodes = true
+			}
 		}
 		// Its sessions, its own and those of the nodes it reaches, which
 		// are read as this daemon routes.
@@ -1051,8 +1054,9 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		if !d.known.Holds(from.ID.String(), node.GetId()) {
 			sessionsChanged = d.remote.drop(node.GetId()) // the ID passed to another meanwhile
 		}
-		if sessionsChanged || routesChanged {
-			d.changes.fire(routesChanged, sessionsChanged)
+		nodesChanged := routesChanged || mergedNodes
+		if sessionsChanged || nodesChanged {
+			d.changes.fire(nodesChanged, sessionsChanged)
 		}
 		if routesChanged {
 			d.pokeStatus() // goes on at once

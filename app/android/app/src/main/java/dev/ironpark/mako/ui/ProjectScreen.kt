@@ -161,7 +161,7 @@ internal fun ProjectScreen(
                         }
                     }
                 } }
-                if (view == ProjectView.Sessions && o.nodes.any { it.trustsUs }) Row(
+                if (view == ProjectView.Sessions && o.nodes.any { it.hasSessionRoute() }) Row(
                     Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = MakoSpace.Gutter, bottom = 16.dp).pressScale()
                         .lifted(Lift.Float, CircleShape).background(MaterialTheme.colorScheme.primary, CircleShape).clip(CircleShape)
                         .clickable(role = Role.Button) { onNew(project) }.height(46.dp).padding(start = 12.dp, end = 16.dp),
@@ -322,7 +322,7 @@ private fun ProjectSessions(mesh: Mesh, o: Overview, project: ProjectItem, root:
         if (sessions.isEmpty()) item(key = "none") {
             EmptyState(
                 stringResource(R.string.no_sessions), stringResource(R.string.no_sessions_body), Modifier.fillMaxWidth().padding(32.dp),
-                action = if (o.nodes.any { it.trustsUs }) stringResource(R.string.new_session_here) else null, onAction = onNew, icon = MakoIcons.Bolt,
+                action = if (o.nodes.any { it.hasSessionRoute() }) stringResource(R.string.new_session_here) else null, onAction = onNew, icon = MakoIcons.Bolt,
             )
         }
     }

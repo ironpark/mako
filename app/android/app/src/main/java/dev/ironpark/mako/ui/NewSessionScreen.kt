@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.net.envelope
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
@@ -66,10 +68,35 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
 /**
- * NewSessionScreen starts an agent on one of the computers that let this
- * device in: which computer, which agent and profile, in which folder, with
- * optional model/effort overrides, first prompt, session name, YOLO mode, and
- * a fresh Git worktree.
+ * Returns the computers this device can start a session on: any node with an
+ * active direct or relayed route that advertises at least one agent.
+ */
+internal fun launchableNodes(nodes: List<Node>): List<Node> =
+    nodes.filter { it.hasSessionRoute() && it.agentsCount > 0 }
+
+/**
+ * Picks the initial target node for [NewSessionScreen]: [initialNode] when
+ * launchable (or while the node list has not populated yet), else the first
+ * launchable computer holding a folder of [project], else the first launchable
+ * computer.
+ */
+internal fun initialLaunchNodeId(
+    usable: List<Node>,
+    initialNode: String,
+    project: ProjectItem? = null,
+): String {
+    if (initialNode.isNotEmpty() && (usable.isEmpty() || usable.any { it.id == initialNode })) {
+        return initialNode
+    }
+    return project?.folders?.map { it.node }?.firstOrNull { n -> usable.any { it.id == n } }
+        ?: usable.firstOrNull()?.id.orEmpty()
+}
+
+/**
+ * NewSessionScreen starts an agent on one of the computers this device can
+ * reach (directly or relayed through another): which computer, which agent and
+ * profile, in which folder, with optional model/effort overrides, first prompt,
+ * session name, YOLO mode, and a fresh Git worktree.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -88,11 +115,10 @@ internal fun NewSessionScreen(
 ) {
     val nodes by mesh.nodes.collectAsState()
     val sessions by mesh.sessions.collectAsState()
-    val usable = nodes.filter { it.trustsUs && it.agentsCount > 0 }
+    val usable = launchableNodes(nodes)
     // In a project, on the computer of its first folder that can run one.
-    val home = initialNode.takeIf { id -> id.isNotEmpty() && usable.any { it.id == id } }
-        ?: project?.folders?.map { it.node }?.firstOrNull { n -> usable.any { it.id == n } }
-    var nodeId by rememberSaveable { mutableStateOf(home ?: usable.firstOrNull()?.id.orEmpty()) }
+    val home = initialLaunchNodeId(usable, initialNode, project)
+    var nodeId by rememberSaveable(initialNode) { mutableStateOf(home) }
     val node = usable.firstOrNull { it.id == nodeId } ?: usable.firstOrNull()
     // The agent last started on the computer, else its first.
     val usual = sessions.filter { it.nodeId == node?.id && it.agent != SHELL_AGENT }
@@ -294,7 +320,13 @@ internal fun NewSessionScreen(
     when (picking) {
         null -> {}
         LaunchWord.Computer -> Sheet(done, stringResource(R.string.computer)) {
-            usable.forEachIndexed { i, n -> PickRow(n.name, "", n.id == node.id, Modifier.lineAbove(i > 0, MakoSpace.Gutter)) { nodeId = n.id; done() } }
+            usable.forEachIndexed { i, n ->
+                val detail = if (n.relayed()) {
+                    if (n.hops > 2) pluralStringResource(R.plurals.via_and_more, n.hops - 2, mesh.nodeName(n.via), n.hops - 2)
+                    else stringResource(R.string.via_node, mesh.nodeName(n.via))
+                } else ""
+                PickRow(n.name, detail, n.id == node.id, Modifier.lineAbove(i > 0, MakoSpace.Gutter)) { nodeId = n.id; done() }
+            }
         }
         LaunchWord.Folder -> {
             val workspace by mesh.workspace.collectAsState()

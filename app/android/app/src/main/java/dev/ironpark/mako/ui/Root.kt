@@ -245,7 +245,7 @@ internal fun RootScreen(
             ) {
                 UndoBar(mesh)
                 RootBar(
-                    tab, needs = o.now.needs.size, canStart = o.nodes.any { it.trustsUs },
+                    tab, needs = o.now.needs.size, canStart = o.nodes.any { it.hasSessionRoute() },
                     onTab = { tab = it }, onNew = { actions.new(null, "") },
                 )
             }
@@ -445,7 +445,7 @@ private fun NodeContent(mesh: Mesh, o: Overview, actions: RootActions, onCompute
     val scope = rememberCoroutineScope()
     val computers = remember(o, peers) { homeComputers(o.nodes, o.sessions, peers) }
     val down = computers.filter { it.sessionOffline() }
-    val none = o.sessions.isEmpty() && o.nodes.none { it.trustsUs }
+    val none = o.sessions.isEmpty() && o.nodes.none { it.hasSessionRoute() }
     if (running == Mesh.State.Running && (loaded || o.sessions.isNotEmpty()) && !none) Refreshed(mesh, content)
     else UnderHeader { when (val s = running) {
         Mesh.State.Starting -> Loading(stringResource(R.string.starting_node))

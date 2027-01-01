@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.v2.AccountLimit
 import dev.ironpark.mako.v2.AccountUsage
 import dev.ironpark.mako.v2.AgentAccountUsage
@@ -96,7 +97,7 @@ internal fun AccountUsageScreen(
 ) {
     val nodes by mesh.nodes.collectAsState()
     val capable = remember(nodes) {
-        nodes.filter { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }
+        nodes.filter { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }
     }
     var selectedNodeId by rememberSaveable {
         mutableStateOf(

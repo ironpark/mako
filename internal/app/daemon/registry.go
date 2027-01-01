@@ -243,9 +243,9 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 // LastSeen is kept rather than refreshed, so peers relaying a dead node to
 // each other cannot keep it alive past peerTTL. A node already known keeps
 // its address and source and only advances its LastSeen.
-func (p *peerTable) merge(node *protocol.Node) {
+func (p *peerTable) merge(node *protocol.Node) bool {
 	if node.GetId() == "" || node.GetLastSeen() == nil {
-		return
+		return false
 	}
 	node = proto.CloneOf(node)
 	// An SSH host's node is made by the daemon the host is set on, never taken from a peer.
@@ -254,7 +254,7 @@ func (p *peerTable) merge(node *protocol.Node) {
 		node.LastSeen = timestamppb.New(now) // do not trust a peer clock running ahead
 	}
 	if !p.known.Admit(node) {
-		return
+		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -263,18 +263,43 @@ func (p *peerTable) merge(node *protocol.Node) {
 		node.Source = "mesh"
 		node.Multiaddrs = localHints(node.Multiaddrs)
 		p.nodes[node.GetId()] = node
-		return
+		return true
 	}
+	changed := false
 	if prev.GetOs() == "" && node.GetOs() != "" {
 		prev.Os, prev.Arch = node.GetOs(), node.GetArch()
+		changed = true
+	}
+	if prev.GetRevision() == 0 && node.GetRevision() != 0 {
+		prev.Revision = node.GetRevision()
+		changed = true
+	}
+	if len(prev.GetAgents()) == 0 && len(node.GetAgents()) > 0 {
+		prev.Agents = node.GetAgents()
+		changed = true
+	}
+	if len(prev.GetProjects()) == 0 && len(node.GetProjects()) > 0 {
+		prev.Projects = node.GetProjects()
+		changed = true
 	}
 	if protocol.TimeOf(node.GetLastSeen()).After(protocol.TimeOf(prev.GetLastSeen())) {
 		prev.LastSeen = node.GetLastSeen()
-		if node.GetRevision() != 0 {
+		if node.GetRevision() != 0 && prev.Revision != node.GetRevision() {
 			prev.Revision = node.GetRevision()
+			changed = true
 		}
 		if node.GetAgents() != nil {
+			if !slices.EqualFunc(prev.Agents, node.GetAgents(), func(a, b *protocol.AgentInfo) bool {
+				return proto.Equal(a, b)
+			}) {
+				changed = true
+			}
 			prev.Agents = node.GetAgents() // what it launches, as of that sighting
+			if !slices.EqualFunc(prev.Projects, node.GetProjects(), func(a, b *protocol.ProjectScope) bool {
+				return proto.Equal(a, b)
+			}) {
+				changed = true
+			}
 			prev.Projects = node.GetProjects()
 		}
 		if node.GetPeerId() != "" {
@@ -285,6 +310,7 @@ func (p *peerTable) merge(node *protocol.Node) {
 			prev.Multiaddrs = localHints(prev.Multiaddrs, node.Multiaddrs)
 		}
 	}
+	return changed
 }
 
 // rebind forgets what is recorded of the node ID by another peer than peer,

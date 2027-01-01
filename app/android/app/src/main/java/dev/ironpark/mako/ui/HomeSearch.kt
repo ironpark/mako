@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Routine
@@ -65,7 +66,7 @@ internal fun HomeSearch(
     var allRoutines by remember(nodes) { mutableStateOf<List<QuickRoutineHit>>(emptyList()) }
 
     val routineNodes = remember(nodes) {
-        nodes.filter { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }
+        nodes.filter { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ROUTINES }
     }
     LaunchedEffect(routineNodes) {
         val loaded = mutableListOf<QuickRoutineHit>()
@@ -83,7 +84,7 @@ internal fun HomeSearch(
     val routineHits = remember(allRoutines, query) { searchRoutines(allRoutines, query) }
 
     val usageNode = remember(nodes) {
-        nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+        nodes.firstOrNull { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
     }
     val defaultRoutineNode = routineNodes.firstOrNull()?.id
 

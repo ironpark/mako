@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.workspace.view
 import kotlin.math.min
 
@@ -56,7 +57,7 @@ internal fun ProjectsTab(mesh: Mesh, o: Overview, state: RootState, actions: Roo
     val (pinned, rest) = shown.partition { it.pinned }
     val panels = rememberPanelSources(mesh, panelsNode, view.spaceId(spaceAt), poll = PANEL_TITLES_POLL)
     val titles = panels.listed?.let { panels.panels.filter { it.kind != KIND_MISSING }.map { it.title } }
-    val canStart = o.nodes.any { it.trustsUs }
+    val canStart = o.nodes.any { it.hasSessionRoute() }
 
     fun pin(p: ProjectItem): (() -> Unit)? {
         val scope = p.scope

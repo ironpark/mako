@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Routine
@@ -137,7 +138,7 @@ internal fun RoutinesScreen(
     val sessions by mesh.sessions.collectAsState()
     val workspace by mesh.workspace.collectAsState()
     val capable = remember(nodes) {
-        nodes.filter { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }
+        nodes.filter { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ROUTINES }
     }
     var selectedNodeId by rememberSaveable {
         mutableStateOf(

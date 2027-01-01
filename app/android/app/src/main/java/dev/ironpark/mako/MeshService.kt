@@ -91,7 +91,7 @@ class MeshService : Service() {
         if (job?.isActive != true) {
             job = app.scope.launch {
                 launch {
-                    app.mesh.nodes.map { nodes -> nodes.count { it.trustsUs } }.distinctUntilChanged().collect {
+                    app.mesh.nodes.map { nodes -> nodes.count { it.hasSessionRoute() } }.distinctUntilChanged().collect {
                         notify(NotificationManagerCompat.from(this@MeshService), ONGOING, ongoing(it))
                     }
                 }
