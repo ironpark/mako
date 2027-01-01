@@ -18,7 +18,7 @@ func TestProjectStartCardSaysWhatRunsWhere(t *testing.T) {
 	m, _, _ := metaPromptOfflineModel(t)
 	a := &protocol.Approval{
 		Id: "ask", Tool: "spawn_agent", Kind: protocol.ToolProjectStart, Detail: "api",
-		Input: `{"project":"api","from_project":"web","folder":"/src/api","agent":"claude","profile":"reviewer","model":"opus","yolo":true,"sandbox":"off","worktree":true,"branch":"paging","name":"Pager","task":"Add a cursor to /users"}`,
+		Input: `{"project":"api","from_project":"web","node":"server","folder":"/src/api","agent":"claude","profile":"reviewer","model":"opus","yolo":true,"sandbox":"off","worktree":true,"branch":"paging","name":"Pager","task":"Add a cursor to /users"}`,
 	}
 	if isBatchSafeApproval(a) {
 		t.Error("allowed along with the rest, unread")
@@ -29,7 +29,7 @@ func TestProjectStartCardSaysWhatRunsWhere(t *testing.T) {
 	p.Frame()
 	sem := p.Semantics().String()
 	for _, want := range []string{
-		Tf("Let this agent start another in project %s?", "api"), "claude · reviewer · opus", "/src/api", "paging", "Pager", "Add a cursor to /users",
+		Tf("Let this agent start another in project %s?", "api"), "claude · reviewer · opus", "/src/api", "server", "paging", "Pager", "Add a cursor to /users",
 		T("Runs without asking you"), T("Allow once"), T("Allow for this session"), T("Always allow"), T("Deny"),
 	} {
 		if !strings.Contains(sem, want) {
