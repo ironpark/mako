@@ -214,4 +214,35 @@ func TestProviderKeyHintIsWhole(t *testing.T) {
 	if got := at(555, long); got.Size.H < 1.5*line.Size.H || got.Size.H > (providerHintLines+0.5)*line.Size.H {
 		t.Fatalf("with a long model the hint is %v, a line of it %v", got, line)
 	}
+	// The hint line itself is selectable so the environment variable can be copied.
+	probe := ggui.ProbeBuilder(func() ggui.Widget { return providerKeyRow(m, meta, nil) }, ggui.Sz(1200, 300))
+	defer probe.Close()
+	probe.Frame()
+	var hintNode ggui.SemNode
+	found := false
+	for _, n := range probe.Semantics().All() {
+		if n.Role == ggui.RoleText && strings.HasPrefix(n.Name, meta.Host) {
+			hintNode, found = n, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("hint text node not found in semantics")
+	}
+	from := ggui.Pt(hintNode.Rect.Origin.X+2, hintNode.Rect.Center().Y)
+	to := ggui.Pt(hintNode.Rect.Origin.X+hintNode.Rect.Size.W-2, hintNode.Rect.Center().Y)
+	probe.Press(from)
+	probe.Move(to)
+	probe.Release(to)
+	probe.Frame()
+	selected := false
+	for _, n := range probe.Semantics().All() {
+		if n.Role == ggui.RoleText && strings.HasPrefix(n.Name, meta.Host) && n.SelEnd > n.SelStart {
+			selected = true
+			break
+		}
+	}
+	if !selected {
+		t.Fatalf("dragging across provider hint did not select text")
+	}
 }
