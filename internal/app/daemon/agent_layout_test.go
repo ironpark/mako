@@ -47,6 +47,26 @@ func TestTheLayoutToolsRead(t *testing.T) {
 	}
 }
 
+// A change whose card waits its turn is not in the window's bar either, nor does
+// the user's time to answer it run.
+func TestALayoutChangeIsAskedInItsTurn(t *testing.T) {
+	l := newLayoutDaemon(t)
+	if _, err := l.s.HoldDetachedApproval(&protocol.Approval{Id: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("set_layout: %v %s", out, why)
+	}
+	if st := l.d.layouts.current(); st != nil {
+		t.Fatalf("the bar asks out of turn: %v", st)
+	}
+	l.s.ClearDetachedApproval("before")
+	if st := l.waitStage(t, protocol.LayoutApprove); st.GetId() != out["approval_id"] || l.s.Info().GetApproval().GetId() != st.GetId() {
+		t.Errorf("the bar asks %s, the session %s", st.GetId(), l.s.Info().GetApproval().GetId())
+	}
+}
+
 // A document set returns immediately with pending_approval while keeping the
 // approval dialog and keep bar up for the user; all the while it is on this
 // node alone until kept, when it is committed to the workspace and peers.

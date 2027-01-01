@@ -23,8 +23,9 @@ func TestDetachedApprovalsWaitTheirTurn(t *testing.T) {
 	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
-	first, _ := s.HoldDetachedApproval(&protocol.Approval{Id: "first"})
-	second, _ := s.HoldDetachedApproval(&protocol.Approval{Id: "second"})
+	firstAsk, _ := s.HoldDetachedApproval(&protocol.Approval{Id: "first"})
+	secondAsk, _ := s.HoldDetachedApproval(&protocol.Approval{Id: "second"})
+	first, second := firstAsk.Done, secondAsk.Done
 	shows := func(want string) {
 		t.Helper()
 		if got := s.Info().GetApproval().GetId(); got != want {
@@ -60,25 +61,92 @@ func TestDetachedApprovalsWaitTheirTurn(t *testing.T) {
 	}
 }
 
+// An agent that waits on the user in its terminal is not taken to be beside its
+// work: the question there is what the user is asked.
+func TestAQuestionInTheTerminalComesBeforeACard(t *testing.T) {
+	t.Parallel()
+	s := &Session{state: protocol.StateRunning}
+	s.ReportStatus(protocol.AgentWorking, 10)
+	if !s.ReportQuestion("call", 20) {
+		t.Fatal("the question was refused")
+	}
+	held, err := s.HoldDetachedApproval(&protocol.Approval{Id: "card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := s.Info(); info.GetApproval() != nil || info.GetStatus() != protocol.AgentWaiting || closed(held.Shown) {
+		t.Fatalf("the card stands before the question: %v", info)
+	}
+	s.ReportAnswered("call")
+	s.ReportToolDone(30)
+	if got := s.Info().GetApproval().GetId(); got != "card" || !closed(held.Shown) {
+		t.Fatalf("the question answered, the user is asked %q", got)
+	}
+	// So with any other wait, as a screen or a hook tells it.
+	s.ReportStatus(protocol.AgentWaiting, 40)
+	if s.Info().GetApproval() != nil {
+		t.Fatal("the card stands before what the agent waits on")
+	}
+}
+
+// A listener hears of each card as the user is asked it, with the session
+// showing that card, and once.
+func TestACardIsAnnouncedAsItIsShown(t *testing.T) {
+	t.Parallel()
+	var heard []string
+	s := &Session{state: protocol.StateRunning}
+	s.spec.OnLifecycleEvent = func(ev LifecycleEvent) {
+		if ev.Kind != LifecycleApprovalRequested {
+			return
+		}
+		if got := ev.Session.GetApproval().GetId(); got != ev.ApprovalID {
+			t.Errorf("told of %s while the session shows %q", ev.ApprovalID, got)
+		}
+		heard = append(heard, ev.ApprovalID)
+	}
+	seq, _, _ := s.HoldApproval(&protocol.Approval{Id: "tool"})
+	for _, id := range []string{"first", "second"} {
+		if _, err := s.HoldDetachedApproval(&protocol.Approval{Id: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.FinishApproval(seq, "tool", protocol.AgentWorking)
+	seq, _, _ = s.HoldApproval(&protocol.Approval{Id: "again"})
+	s.FinishApproval(seq, "again", protocol.AgentWorking)
+	s.ClearDetachedApproval("first")
+	if want := []string{"tool", "first", "again", "second"}; !slices.Equal(heard, want) {
+		t.Errorf("told of %q, want %q", heard, want)
+	}
+}
+
 // FuzzDetachedApprovals holds the session to a list of cards and the agent's
 // own approval over it: none is lost, shown out of turn, or left open.
 func FuzzDetachedApprovals(f *testing.F) {
 	f.Add([]byte{0, 0, 2, 3, 1, 1})
 	f.Add([]byte{2, 0, 2, 3, 5, 0, 1, 4})
+	f.Add(make([]byte, maxDetachedAsks+2))
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		s := &Session{state: protocol.StateRunning}
 		type card struct {
-			id   string
-			done <-chan struct{}
+			id          string
+			shown, done <-chan struct{}
 		}
 		var cards, gone []card
 		own, next, seq := "", 0, int64(1)
+		shown := map[string]bool{}
 		id := func() string { next++; return string(rune('a'+next%26)) + time.Duration(next).String() }
 		for _, op := range ops[:min(len(ops), 64)] {
 			switch op % 6 {
 			case 0:
 				c := card{id: id()}
-				c.done, _ = s.HoldDetachedApproval(&protocol.Approval{Id: c.id})
+				held, err := s.HoldDetachedApproval(&protocol.Approval{Id: c.id})
+				if (err != nil) != (len(cards) == maxDetachedAsks) {
+					t.Fatalf("with %d cards: %v", len(cards), err)
+				}
+				if err != nil {
+					break
+				}
+				c.shown, c.done = held.Shown, held.Done
 				cards = append(cards, c)
 			case 1:
 				if len(cards) > 0 {
@@ -111,7 +179,11 @@ func FuzzDetachedApprovals(f *testing.F) {
 			if (statusOf(s) == protocol.AgentWaiting) != (own != "") {
 				t.Fatalf("status %q with %q held", statusOf(s), own)
 			}
+			shown[want] = true
 			for _, c := range cards {
+				if closed(c.shown) != shown[c.id] {
+					t.Fatalf("after %v card %s is told shown %v, want %v", ops, c.id, closed(c.shown), shown[c.id])
+				}
 				if closed(c.done) {
 					t.Fatalf("card %s withdrawn while it waits", c.id)
 				}

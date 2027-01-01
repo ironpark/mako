@@ -79,6 +79,7 @@ type metaPromptAsks struct {
 }
 
 type metaPromptWait struct {
+	target    string // what the save is of, so that a later one of the session replaces it
 	answers   chan metaPromptAnswer
 	finished  chan struct{}
 	syncReply bool
@@ -94,8 +95,21 @@ func (a *metaPromptAsks) open(id, session string) <-chan metaPromptAnswer {
 	return a.openWait(id, session, false).answers
 }
 
-func (a *metaPromptAsks) openAsync(id, session string) metaPromptWait {
-	return a.openWait(id, session, true)
+// openAsync is open of a save of target, and the ID of the session's other save
+// of it, which the new one stands in for, "" for none.
+func (a *metaPromptAsks) openAsync(id, session, target string) (w metaPromptWait, replaced string) {
+	w = a.openWait(id, session, true)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for other, held := range a.waiting {
+		if other != id && held.session == session && held.target == target {
+			replaced = other
+			delete(a.waiting, other)
+		}
+	}
+	w.target = target
+	a.waiting[id] = w
+	return w, replaced
 }
 
 func (a *metaPromptAsks) openWait(id, session string, syncReply bool) metaPromptWait {
@@ -201,7 +215,6 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 		return saveMetaPromptResult{}, errMetaPromptNoWindow
 	}
 	id := approvalID()
-	w := d.metaPromptAsks.openAsync(id, s.ID())
 
 	input, _ := json.Marshal(metaPromptInput{
 		Name:    mp.Name,
@@ -213,7 +226,11 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 	if u := mp.Usage(); u != "" {
 		call += " " + u
 	}
-	withdrawn, ok := s.HoldDetachedApproval(&protocol.Approval{
+	w, replaced := d.metaPromptAsks.openAsync(id, s.ID(), scope+"\x00"+mp.Name)
+	if replaced != "" {
+		s.ClearDetachedApproval(replaced) // the user is asked the latest alone
+	}
+	held, err := s.HoldDetachedApproval(&protocol.Approval{
 		Id:     id,
 		Tool:   toolSaveMetaPrompt,
 		Detail: call,
@@ -221,9 +238,9 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 		Since:  timestamppb.Now(),
 		Kind:   protocol.ToolMetaPrompt,
 	})
-	if !ok {
+	if err != nil {
 		d.metaPromptAsks.close(id)
-		return saveMetaPromptResult{}, errors.New("the session cannot ask the user now")
+		return saveMetaPromptResult{}, err
 	}
 
 	project := s.Info().GetProject()
@@ -239,9 +256,12 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
-		give := time.After(metaPromptAskFor)
+		// The user's time runs once they are asked.
+		shown, give := held.Shown, (<-chan time.Time)(nil)
 		for {
 			select {
+			case <-shown:
+				shown, give = nil, time.After(metaPromptAskFor)
 			case a := <-w.answers:
 				var writeErr error
 				if a.decision == protocol.DecisionAllow {
@@ -259,7 +279,7 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 				}
 			case <-give:
 				return
-			case <-withdrawn:
+			case <-held.Done:
 				return
 			case <-s.Done():
 				return

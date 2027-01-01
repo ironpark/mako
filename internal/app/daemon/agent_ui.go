@@ -213,8 +213,7 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 	if err != nil {
 		return "", err
 	}
-	d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
-	withdrawn, ok := s.HoldDetachedApproval(&protocol.Approval{
+	held, err := s.HoldDetachedApproval(&protocol.Approval{
 		Id:      stageID,
 		Tool:    toolShowUI,
 		Detail:  summary,
@@ -223,11 +222,10 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 		Kind:    protocol.ToolLayout,
 		Options: []*protocol.ApprovalOption{{Id: protocol.LayoutAllowSpace}, {Id: protocol.LayoutAllowAlways}},
 	})
-	if !ok {
+	if err != nil {
 		d.layouts.end(staged)
-		return "", fmt.Errorf("the session cannot ask the user now")
+		return "", err
 	}
-	d.changes.fireWorkspace()
 
 	_, after := d.layouts.clock()
 	daemonDone := d.daemonDone()
@@ -240,9 +238,13 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 		}()
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
-		give := after(layoutAskFor)
+		shown, give := held.Shown, (<-chan time.Time)(nil)
 		for {
 			select {
+			case <-shown: // and with its card the window's bar, and its time
+				shown, give = nil, after(layoutAskFor)
+				d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
+				d.changes.fireWorkspace()
 			case a := <-staged.answers:
 				var placeErr error
 				if a.decision == protocol.DecisionAllow {
@@ -262,7 +264,7 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 				}
 			case <-give:
 				return
-			case <-withdrawn:
+			case <-held.Done:
 				return
 			case <-s.Done():
 				return

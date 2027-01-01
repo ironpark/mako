@@ -334,8 +334,8 @@ func (w *windowLayouts) sessionOf(id string) (string, bool) {
 }
 
 // answer passes the user's answer to the staged change of the ID, as its
-// phase takes it: allow or deny while it is to be approved, keep or
-// revert once applied.
+// phase takes it: allow or deny while it is to be approved, as its card on the
+// session may ask before the phase says so, keep or revert once applied.
 func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 	w.mu.Lock()
 	s := w.stage
@@ -346,7 +346,7 @@ func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 	phase := s.pb.GetPhase()
 	w.mu.Unlock()
 	switch {
-	case phase == protocol.LayoutApprove && (a.decision == protocol.DecisionAllow || a.decision == protocol.DecisionDeny || a.decision == protocol.DecisionTerminal):
+	case (phase == "" || phase == protocol.LayoutApprove) && (a.decision == protocol.DecisionAllow || a.decision == protocol.DecisionDeny || a.decision == protocol.DecisionTerminal):
 	case phase == protocol.LayoutKeep && (a.decision == protocol.LayoutKeep || a.decision == protocol.LayoutRevert):
 	default:
 		return errors.New("the layout change is not waiting for that answer")

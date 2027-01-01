@@ -105,6 +105,7 @@ func (s *Session) recomputeLocked(now time.Time) {
 	if previous != s.pub.status && !s.progSuppressAttention && s.lifecycleWantedLocked(LifecycleStatus) {
 		s.pendingLifecycle = append(s.pendingLifecycle, LifecycleEvent{Kind: LifecycleStatus, PreviousStatus: previous, Session: s.infoLocked()})
 	}
+	s.announceDetachedLocked()
 }
 
 func (s *Session) updatePublishedLocked(now time.Time) {
@@ -128,7 +129,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	}
 	turned := s.turnLocked(now)
 	status, at := s.deriveLocked(now, true)
-	approval := s.shownApprovalLocked().GetId()
+	approval := s.shownApprovalLocked(status).GetId()
 	authErr := s.authError
 	progStatus := s.progStatus
 	if s.state == protocol.StateExited {
