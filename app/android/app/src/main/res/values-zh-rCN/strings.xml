@@ -273,6 +273,7 @@
     <string name="project_start_yolo">运行时不会询问你</string>
     <string name="project_start_sandboxed">在沙盒中</string>
     <string name="project_start_note">它会在那里执行此任务，启动它的智能体可以读取它、向它发送消息并停止它。选择“始终”后，此项目的所有智能体都可以在你的所有计算机上在那里启动智能体。</string>
+    <string name="project_start_unreadable">Mako 无法读取将要启动的内容，因此你只能拒绝。</string>
     <string name="allow_once">允许一次</string>
     <string name="allow_session">仅此会话</string>
     <string name="always_allow">始终允许 %1$s</string>

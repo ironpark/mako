@@ -128,6 +128,13 @@ type YoloArgsDetector interface {
 	HasYoloFlag(args []string) bool
 }
 
+// UnaskedDetector is an optional capability for drivers that run without
+// asking the user by more than their YOLO flags. RunsUnasked reports whether l
+// does, by its flags and what settings mako can read.
+type UnaskedDetector interface {
+	RunsUnasked(l Launch) bool
+}
+
 // SandboxArgCleaner is an optional capability for drivers whose agent enables
 // an inner sandbox that cannot nest inside Mako's workspace sandbox.
 // WithoutOwnSandboxTopLevel rewrites args to disable the agent's own sandbox

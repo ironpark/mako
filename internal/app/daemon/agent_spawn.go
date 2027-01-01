@@ -93,6 +93,23 @@ func pickingFolder(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pickedFolderKey{}, true)
 }
 
+type plannedKey struct{}
+
+// startingAsPlanned marks a start that the user allowed as it was planned.
+// check is asked once all a launch is made of was read, before its program
+// runs: the settings may have changed while the launcher read them.
+func startingAsPlanned(ctx context.Context, check func() error) context.Context {
+	return context.WithValue(ctx, plannedKey{}, check)
+}
+
+// checkPlanned fails when the start of ctx is not what startingAsPlanned says.
+func checkPlanned(ctx context.Context) error {
+	if check, ok := ctx.Value(plannedKey{}).(func() error); ok {
+		return check()
+	}
+	return nil
+}
+
 // checkSpawnFolder fails when a start of launch picks a working folder of
 // this machine (pickingFolder) for an agent that can't see it. Starting a
 // session checks it on the launch it starts, before any worktree is made.
@@ -409,12 +426,19 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			return d.spawnRemoteProjectAgent(ctx, peer, caller, scope, pn, rawNode, in)
 		}
 	}
-	plan, err := d.planSpawn(ctx, info, in)
+	plan, err := d.planSpawn(info, in)
 	if err != nil {
 		return agentSummary{}, err
 	}
-	if plan.scope != scope && !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
-		return d.askToStart(peer, plan)
+	if plan.scope != scope {
+		if err := d.planLaunch(ctx, &plan); err != nil {
+			return agentSummary{}, err
+		}
+		if !d.mayStart(peer.id, d.linkKey(scope), d.linkKey(plan.scope)) {
+			if held, asked, err := d.askToStart(peer, plan); asked || err != nil {
+				return held, err
+			}
+		}
 	}
 	return d.startSpawn(ctx, peer.id, plan)
 }
@@ -430,7 +454,7 @@ type spawnPlan struct {
 	// protocolPrompt says the task goes over the agent's protocol, not its
 	// command line.
 	protocolPrompt bool
-	launch         spawnLaunch
+	launch         spawnLaunch // once planLaunch made it out
 }
 
 // spawnLaunch is what the user is told of a start, and has to be so still when
@@ -451,10 +475,13 @@ type spawnLaunch struct {
 	Command string `json:"command,omitempty"`
 }
 
-// planSpawn makes out where and how the agent in asks for starts, for the one
-// of session info: in its own project, or in another, which is for the user to
+// maxRefName is how long a branch or what it starts from may be.
+const maxRefName = 1024
+
+// planSpawn makes out where the agent in asks for starts, for the one of
+// session info: in its own project, or in another, which is for the user to
 // allow. It starts nothing.
-func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
+func (d *Daemon) planSpawn(info *protocol.SessionInfo, in spawnAgentArgs) (spawnPlan, error) {
 	var (
 		own       = d.projectScope(info)
 		sandboxed = d.sandboxed(info.GetId())
@@ -476,7 +503,7 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 		if err != nil {
 			return spawnPlan{}, err
 		}
-		if folder == "" && scope != own {
+		if folder == "" && (scope != own || filepath.IsAbs(name)) {
 			folder, plan.scope = dir, scope
 		} else if plan.scope != scope {
 			return spawnPlan{}, errors.New("folder is not in that project")
@@ -515,6 +542,12 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 	}
 	in.Branch, in.Base = strings.TrimSpace(in.Branch), strings.TrimSpace(in.Base)
 	in.Worktree = in.Worktree || in.Branch != ""
+	if !in.Worktree {
+		in.Base = ""
+	}
+	if len(in.Branch) > maxRefName || len(in.Base) > maxRefName {
+		return spawnPlan{}, fmt.Errorf("branch and base must be at most %d bytes", maxRefName)
+	}
 	if in.Worktree {
 		if sandboxed {
 			return spawnPlan{}, errSandboxWorktree
@@ -532,8 +565,7 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 	if in.Agent == agentcli.CloudAgent && sandboxed {
 		return spawnPlan{}, errors.New("a sandboxed session cannot spawn a cloud session")
 	}
-	agents := d.agents()
-	configured, ok := agentspec.Lookup(in.Agent, agents)
+	configured, ok := agentspec.Lookup(in.Agent, d.agents())
 	if !ok || !configured.Launchable() {
 		return spawnPlan{}, errors.New("unknown agent; use list_agents for available agents")
 	}
@@ -543,7 +575,6 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 	}
 	plan.protocolPrompt = usesProtocolPrompt(configured)
 	var picks *[]string
-	yolo := configured.EffectiveYolo(in.Agent)
 	if in.Profile != "" {
 		profile, ok := configured.Profile(in.Profile)
 		if !ok {
@@ -552,7 +583,7 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 		if !profile.EffectiveAgentAllowed(configured) {
 			return spawnPlan{}, errors.New("this profile is not enabled for agent spawning")
 		}
-		picks, yolo = profile.ContextServers, profile.EffectiveYolo(in.Agent, configured)
+		picks = profile.ContextServers
 	} else if !configured.AgentAllowed() {
 		return spawnPlan{}, errors.New("this agent default configuration is not enabled for agent spawning")
 	}
@@ -560,31 +591,55 @@ func (d *Daemon) planSpawn(ctx context.Context, info *protocol.SessionInfo, in s
 		return spawnPlan{}, errors.New("the mako MCP server is disabled for this profile")
 	}
 	plan.in = in
-	if plan.scope == own {
-		return plan, nil
+	if plan.scope != own {
+		// Asked again once the user has answered, it is the same start.
+		plan.in.Project, plan.in.Folder = "", folder
 	}
-	// Asked again once the user has answered, it is the same start.
-	plan.in.Project, plan.in.Folder = "", folder
-	launch, err := resolveOpenLaunch(plan.request(), nil, agents)
+	return plan, nil
+}
+
+// planLaunch makes out what plan runs, which the user is told of before it
+// starts in another project.
+func (d *Daemon) planLaunch(ctx context.Context, plan *spawnPlan) error {
+	in := plan.in
+	launch, err := resolveOpenLaunch(plan.request(), nil, d.agents())
 	if err != nil {
-		return spawnPlan{}, err
+		return err
 	}
 	// The user is not asked for what would fail once they allow it.
-	if err := d.checkLaunch(pickingFolder(ctx), agentspec.Target(in.Agent, in.Profile), launch); err != nil {
-		return spawnPlan{}, err
+	if plan.picked {
+		ctx = pickingFolder(ctx)
+	}
+	if err := d.checkLaunch(ctx, agentspec.Target(in.Agent, in.Profile), launch); err != nil {
+		return err
 	}
 	command, err := json.Marshal([]any{
-		launch.Command, launch.Protocol, launch.ACP, launch.Env, launch.Permission, launch.ContextServers, d.projectDirs(plan.dir),
+		launch.Command, launch.Protocol, launch.ACP, launch.Env, launch.Permission, d.pickedServers(launch.ContextServers), d.projectDirs(plan.dir),
 	})
 	if err != nil {
-		return spawnPlan{}, err
+		return err
 	}
 	plan.launch = spawnLaunch{
-		Folder: plan.dir, Agent: in.Agent, Profile: in.Profile, Model: launch.Model, Effort: launch.Effort, Yolo: yolo,
+		Folder: plan.dir, Agent: in.Agent, Profile: in.Profile, Model: launch.Model, Effort: launch.Effort, Yolo: launch.RunsUnasked(in.Agent),
 		Sandbox: launch.Sandbox, Worktree: in.Worktree, Branch: in.Branch, Base: in.Base,
 		Command: fmt.Sprintf("%x", sha256.Sum256(command)),
 	}
-	return plan, nil
+	return nil
+}
+
+// errStartChanged is why a start the user allowed is not made.
+var errStartChanged = errors.New("the project or the agent's settings changed since the user was asked; ask again")
+
+// checkUnchanged fails when plan would not run what planLaunch made out.
+func (d *Daemon) checkUnchanged(ctx context.Context, plan spawnPlan) error {
+	was := plan.launch
+	if err := d.planLaunch(ctx, &plan); err != nil {
+		return err
+	}
+	if plan.launch != was {
+		return errStartChanged
+	}
+	return nil
 }
 
 // request is the start of p, its task left out.
@@ -643,6 +698,9 @@ func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) 
 	if plan.picked {
 		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
+	if plan.launch != (spawnLaunch{}) {
+		ctx = startingAsPlanned(ctx, func() error { return d.checkUnchanged(ctx, plan) })
+	}
 	if err := ctx.Err(); err != nil {
 		return agentSummary{}, err
 	}
@@ -665,14 +723,17 @@ func (d *Daemon) startSpawn(ctx context.Context, parent string, plan spawnPlan) 
 		_ = d.closeSession(child.ID())
 		return agentSummary{}, errors.New("the new agent could not be configured with MCP")
 	}
+	var unnamed error
 	if in.Name != "" {
-		if _, err := d.renameSession(child.ID(), in.Name); err != nil {
-			return agentSummary{}, fmt.Errorf("agent %s started but could not be named: %w", child.ID(), err)
-		}
+		_, unnamed = d.renameSession(child.ID(), in.Name)
 	}
 	info := child.Info()
 	summary := summarizeAgent(info, parent, d.takesMessages(info))
 	summary.Hint = spawnHint(in.Agent, "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends).")
+	if unnamed != nil {
+		// It runs, and the caller must not start it once more.
+		summary.Hint += " It could not be given its name: " + unnamed.Error() + "."
+	}
 	if f := info.GetWorktree().GetSkippedHooks(); f != "" {
 		summary.Hint += " Its worktree's setup_cmd from " + f + " did not run, because the user has not trusted that file. Tell the user: they can review and trust it with `" + repotrust.AllowCommand("", f) + "`. You cannot trust it for them."
 	}

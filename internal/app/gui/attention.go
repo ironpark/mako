@@ -577,8 +577,13 @@ func (m *model) answerSelected(decision string) {
 			return
 		}
 	}
-	if reachesOutside(a) && decision == protocol.DecisionAllow && !signal.Untrack(func() bool { return m.chatOn(id) }) {
+	outside := reachesOutside(a) && decision == protocol.DecisionAllow
+	if outside && !signal.Untrack(func() bool { return m.chatOn(id) }) {
 		m.reviewOutside(id) // the bar over a terminal does not say what goes
+		return
+	}
+	if outside && a.GetKind() == protocol.ToolProjectStart {
+		m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: decision, Option: linkAllowOnce})
 		return
 	}
 	m.decide(id, a, decision)()

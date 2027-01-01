@@ -279,6 +279,7 @@
     <string name="project_start_yolo">Se ejecuta sin preguntarte</string>
     <string name="project_start_sandboxed">En un sandbox</string>
     <string name="project_start_note">Trabaja allí en esta tarea, y el agente que lo inicia puede leerlo, escribirle y detenerlo. «Siempre» permite que todos los agentes de este proyecto inicien agentes allí, en todos tus equipos.</string>
+    <string name="project_start_unreadable">Mako no puede leer qué se iniciaría, así que solo puedes denegarlo.</string>
     <string name="allow_once">Permitir una vez</string>
     <string name="allow_session">Esta sesión</string>
     <string name="always_allow">Permitir siempre %1$s</string>

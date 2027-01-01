@@ -121,7 +121,7 @@ type listAgentsResult struct {
 type otherProject struct {
 	Name    string       `json:"name"`
 	Allowed bool         `json:"allowed" jsonschema:"Whether a message to its agents is delivered without asking the user."`
-	Starts  bool         `json:"start_allowed,omitempty" jsonschema:"Whether spawn_agent starts an agent there without asking the user."`
+	Starts  bool         `json:"start_allowed,omitempty" jsonschema:"Whether spawn_agent starts an agent there without asking the user. A project with no agent that takes messages is not listed, though a start may be allowed there too."`
 	Agents  []otherAgent `json:"agents"`
 }
 

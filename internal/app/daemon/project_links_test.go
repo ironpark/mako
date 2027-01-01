@@ -523,12 +523,12 @@ func FuzzLinkPermissions(f *testing.F) {
 			}
 			switch op % 4 {
 			case 0:
-				if err := d.allowLink(ask, linkAllowAlways); err != nil {
+				if err := allowAsked(d, ask, linkAllowAlways); err != nil {
 					t.Fatal(err)
 				}
 				always[pairOf(start, a, b)] = true
 			case 1:
-				if err := d.allowLink(ask, session); err != nil {
+				if err := allowAsked(d, ask, session); err != nil {
 					t.Fatal(err)
 				}
 				granted[at][grant{s, start, a, b}] = true
@@ -574,3 +574,26 @@ func FuzzLinkPermissions(f *testing.F) {
 		}
 	})
 }
+
+// allowAsked answers ask by option, as the user does on its card, and drops
+// what it held.
+func allowAsked(d *Daemon, ask linkAsk, option string) error {
+	ask.ID = approvalID()
+	if err := d.links.change(func(f *linksFile) error {
+		f.Asks = append(f.Asks, ask)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := d.settleLinkAsk(cardOf(ask.Session), ask.ID, true, option); err != nil {
+		return err
+	}
+	_, err := d.links.update(ask.ID, func(*linkAsk) bool { return false })
+	return err
+}
+
+// cardOf is a session by its ID alone.
+type cardOf string
+
+func (c cardOf) ID() string                 { return string(c) }
+func (cardOf) ClearDetachedApproval(string) {}

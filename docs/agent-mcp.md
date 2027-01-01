@@ -487,7 +487,8 @@ since the user was asked.
 allows it: by `project`, the project's name or ID or the absolute path of a
 folder of it, or by a `folder` outside the caller's own project. Any folder will
 do, a project of Mako's or not. `list_agents` with `other_projects: true` says
-in `start_allowed` where no one is asked.
+in `start_allowed` where no one is asked, of the projects it lists: those with an
+agent that takes messages. Of any other, `spawn_agent` tells by its answer.
 
 Nothing runs until the user answers. `spawn_agent` returns at once with `state:
 "pending_approval"` and an `approval_id`, and a card on the caller's session

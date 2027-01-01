@@ -195,6 +195,26 @@ func (l Launch) IsACP() bool {
 	return strings.EqualFold(strings.TrimSpace(l.Protocol), ProtocolACP)
 }
 
+// RunsUnasked reports whether l, of agent name, acts without asking the user:
+// in YOLO mode, or by what its driver knows to come to the same.
+func (l Launch) RunsUnasked(name string) bool {
+	if l.Permission == PermissionYOLO || strings.EqualFold(l.Permission, "bypassPermissions") {
+		return true
+	}
+	if len(l.Command) == 0 {
+		return false
+	}
+	if _, yolo := LiftYoloArgs(name, l.Command[1:]); yolo {
+		return true
+	}
+	if e, ok := registry.Native(name, l.Command[0]); ok {
+		if det, ok := e.Driver.(agent.UnaskedDetector); ok {
+			return det.RunsUnasked(l.Launch)
+		}
+	}
+	return false
+}
+
 // agent is the part of an Agent that l carries, for the predicates both share.
 func (l Launch) agent() Agent {
 	return Agent{Command: l.Command, Protocol: l.Protocol, ACP: l.ACP}

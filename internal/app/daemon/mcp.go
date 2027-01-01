@@ -106,6 +106,19 @@ func (d *Daemon) warmContextServers(ctx context.Context) {
 	d.mcp.Resolve(ctx, d.externalContextServers())
 }
 
+// pickedServers are the servers a launch with picks is given, as configured:
+// those its profile picks, or the node's enabled ones.
+func (d *Daemon) pickedServers(picks *[]string) map[string]mcp.Server {
+	servers := maps.Clone(d.contextServers())
+	maps.DeleteFunc(servers, func(name string, s mcp.Server) bool {
+		if picks != nil {
+			return !slices.Contains(*picks, name)
+		}
+		return !s.On()
+	})
+	return servers
+}
+
 func (d *Daemon) externalContextServers() map[string]mcp.Server {
 	servers := maps.Clone(d.contextServers())
 	delete(servers, agentMCPName)

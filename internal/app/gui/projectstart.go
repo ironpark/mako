@@ -14,9 +14,12 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// linkAllowSession is the option of a start's card that lets the session start
-// more agents in that project.
-const linkAllowSession = "session"
+// linkAllowOnce is the option of a start's card that allows the one, and
+// linkAllowSession the one that lets the session start more in that project.
+const (
+	linkAllowOnce    = "once"
+	linkAllowSession = "session"
+)
 
 // projectStartRequest is what the card of a start in another project says: the
 // two projects, and what would run where.
@@ -118,7 +121,7 @@ func projectStartRows(m *model, id string, a *protocol.Approval, why *ggui.State
 		widget.Box(widget.Scroll(toolBlock(r.Task, false))).MaxHeight(220),
 		muted(widget.Text(T("It works there on this task, and the agent that starts it can read, message and stop it.")).Size(12.5)),
 		widget.Wrap(
-			ui.Tooltip(ui.Button(T("Allow once"), signal.Action(allow(""))), chordLabel("cmd+enter")),
+			ui.Tooltip(ui.Button(T("Allow once"), signal.Action(allow(linkAllowOnce))), chordLabel("cmd+enter")),
 			ui.Button(T("Allow for this session"), signal.Action(allow(linkAllowSession))).Outline(),
 			ui.Tooltip(ui.Button(T("Always allow"), signal.Action(allow(linkAllowAlways))).Outline(),
 				Tf("Every agent of %s can start agents in %s, on all your computers", r.From, r.Project)),

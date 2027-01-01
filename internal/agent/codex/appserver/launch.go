@@ -130,6 +130,26 @@ type RemoteLaunchSplit struct {
 	ExternalRemote bool   // true specifically when the user's pre-rewrite command targeted an external --remote server
 }
 
+// RunsUnasked reports whether command has Codex act without asking: by an
+// approval policy that never does, or with full access (PermissionMode). What
+// its config.toml says is not looked at.
+func RunsUnasked(command []string) bool {
+	split := SplitRemoteLaunch(command)
+	approval, sandbox := split.ApprovalPolicy, split.Sandbox
+	for i, arg := range split.ServerArgs {
+		if i == 0 || split.ServerArgs[i-1] != "-c" {
+			continue
+		}
+		// A flag wins over the same setting given by -c.
+		if v, ok := parseStringConfig(arg, "approval_policy"); ok && split.ApprovalPolicy == "" {
+			approval = v
+		} else if v, ok := parseStringConfig(arg, "sandbox_mode"); ok && split.Sandbox == "" {
+			sandbox = v
+		}
+	}
+	return approval == "never" || PermissionMode(approval, sandbox, "") == "bypassPermissions"
+}
+
 // nonRemoteSubcommands are Codex subcommands that are not interactive TUI sessions.
 var nonRemoteSubcommands = map[string]bool{
 	"agents": true, "exec": true, "e": true, "review": true, "login": true, "logout": true,

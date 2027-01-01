@@ -965,6 +965,9 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		return nil, err
 	}
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}
@@ -1206,6 +1209,9 @@ func (l *acpLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 	}
 	mcpServers, cleanup := d.resolveACPMCPServers(ctx, &launch, id, st.parent)
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}
@@ -1572,6 +1578,9 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
 	}
 	st.addExitCleanup(cleanup)
+	if err := checkPlanned(ctx); err != nil {
+		return nil, err
+	}
 	if st.parentNode != "" {
 		d.projectAgents.setParentNode(id, st.parentNode)
 	}

@@ -273,6 +273,7 @@
     <string name="project_start_yolo">確認なしで実行します</string>
     <string name="project_start_sandboxed">サンドボックス内</string>
     <string name="project_start_note">そこでこの作業を行い、起動したエージェントはそれを読み取り、メッセージを送り、停止できます。「常に」を選ぶと、すべてのコンピューターでこのプロジェクトの全エージェントがそこでエージェントを起動できます。</string>
+    <string name="project_start_unreadable">何が起動されるかを Mako が読み取れないため、拒否のみできます。</string>
     <string name="allow_once">一度だけ許可</string>
     <string name="allow_session">このセッション</string>
     <string name="always_allow">%1$sを常に許可</string>

@@ -804,8 +804,9 @@ An agent's start of another in a different project (kind `project_start`,
 revision 116) has the project's name as `detail`, and as `input` `{"project",
 "from_project", "folder", "agent", "profile", "model", "effort", "yolo",
 "sandbox", "worktree", "branch", "base", "name", "task"}`, those that are empty
-left out. `allow` starts that one, with the option `session` lets the session
-start more there, and with `always` every agent of its project. It is otherwise
+left out. `allow` takes an option: `once` starts that one, `session` also lets the session
+start more there, and `always` every agent of its project. Without one it is refused, as a front-end that does
+not know the kind shows nothing of what would run. It is otherwise
 answered as `project_message` is.
 
 A secret an agent asks for (kind `secret`, revision 62) is answered with

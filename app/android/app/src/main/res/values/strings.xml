@@ -278,6 +278,7 @@
     <string name="project_start_yolo">Runs without asking you</string>
     <string name="project_start_sandboxed">Sandboxed</string>
     <string name="project_start_note">It works there on this task, and the agent that starts it can read, message and stop it. Always lets every agent of this project start agents there, on all your computers.</string>
+    <string name="project_start_unreadable">Mako cannot read what it would start, so you can only deny it.</string>
     <string name="allow_once">Allow once</string>
     <string name="allow_session">This session</string>
     <string name="always_allow">Always allow %1$s</string>

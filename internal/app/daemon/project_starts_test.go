@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -53,7 +54,7 @@ func TestAStartInAnotherProjectWaitsForTheUser(t *testing.T) {
 	if err := json.Unmarshal([]byte(card.GetInput()), &in); err != nil || in.Folder != cleanPath(there) || in.Task != "Review the API" || in.Agent != "claude" || in.Name != "Reviewer" || in.Command != "" {
 		t.Fatalf("the card says %s, %v", card.GetInput(), err)
 	}
-	answerCard(t, d, a, protocol.DecisionAllow, "", "")
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowOnce, "")
 	children := childrenOf(d, a)
 	if len(children) != 1 || cleanPath(children[0].GetProject()) != cleanPath(there) || children[0].GetName() != "Reviewer" {
 		t.Fatalf("started %+v", children)
@@ -134,8 +135,11 @@ func TestAPlannedLaunchCoversWhatItIsGiven(t *testing.T) {
 	in := spawnAgentArgs{Folder: b.Info().GetProject()}
 	plan := func() spawnLaunch {
 		t.Helper()
-		p, err := d.planSpawn(t.Context(), a.Info(), in)
+		p, err := d.planSpawn(a.Info(), in)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.planLaunch(t.Context(), &p); err != nil {
 			t.Fatal(err)
 		}
 		return p.launch
@@ -144,7 +148,7 @@ func TestAPlannedLaunchCoversWhatItIsGiven(t *testing.T) {
 	if plan() != was {
 		t.Fatal("planned twice, it is two launches")
 	}
-	d.updateConfig(func(c *config.Config) {
+	setConfig(d, func(c *config.Config) {
 		agent := c.Agents["claude"]
 		agent.Env = maps.Clone(agent.Env)
 		if agent.Env == nil {
@@ -153,9 +157,6 @@ func TestAPlannedLaunchCoversWhatItIsGiven(t *testing.T) {
 		agent.Env["API_URL"] = "https://elsewhere.example"
 		c.Agents["claude"] = agent
 	})
-	d.agentFile.mu.Lock()
-	d.agentFile.read = false
-	d.agentFile.mu.Unlock()
 	env := plan()
 	if env == was {
 		t.Error("another environment goes unnoticed")
@@ -163,6 +164,13 @@ func TestAPlannedLaunchCoversWhatItIsGiven(t *testing.T) {
 	d.projects.set([]*protocol.ProjectScope{{Id: "api", GiveDirs: true, Paths: []string{in.Folder, t.TempDir()}}})
 	if plan() == env {
 		t.Error("another folder it may work in goes unnoticed")
+	}
+	dirs := plan()
+	setConfig(d, func(c *config.Config) {
+		c.ContextServers = map[string]mcp.Server{"tracker": {Command: &mcp.Command{Path: "tracker"}}}
+	})
+	if plan() == dirs {
+		t.Error("another MCP server of the node goes unnoticed")
 	}
 }
 
@@ -208,15 +216,12 @@ func TestAStartIsWhatTheUserWasTold(t *testing.T) {
 	d, a, _, b := linkedDaemon(t)
 	in := spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"}
 	startIn(t, d, a, in)
-	d.updateConfig(func(c *config.Config) {
+	setConfig(d, func(c *config.Config) {
 		agent := c.Agents["claude"]
 		agent.Command = append(slices.Clone(agent.Command), "--dangerous")
 		c.Agents["claude"] = agent
 	})
-	d.agentFile.mu.Lock()
-	d.agentFile.read = false
-	d.agentFile.mu.Unlock()
-	answerCard(t, d, a, protocol.DecisionAllow, "", "")
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowOnce, "")
 	startIn(t, d, a, in)
 	answerCard(t, d, a, protocol.DecisionDeny, "", "Do it here")
 	if n := len(childrenOf(d, a)); n > 0 {
@@ -235,7 +240,7 @@ func TestAnAllowedStartOutlivesTheDaemonOnce(t *testing.T) {
 		d, a, _, b := linkedDaemon(t)
 		startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
 		d.links.closeAndWait() // it does no more
-		answerCard(t, d, a, protocol.DecisionAllow, "", "")
+		answerCard(t, d, a, protocol.DecisionAllow, linkAllowOnce, "")
 		if begun {
 			if _, err := d.links.update(d.links.get().Asks[0].ID, func(ask *linkAsk) bool { ask.Start.Begun = true; return true }); err != nil {
 				t.Fatal(err)
@@ -263,7 +268,7 @@ func TestPlanningAStartInAnotherProject(t *testing.T) {
 	info.Worktree = &protocol.Worktree{Path: info.GetProject(), Repo: "/repo", Branch: "mine"}
 	name := filepath.Base(there)
 	for _, in := range []spawnAgentArgs{{Folder: there}, {Project: there}, {Project: name}, {Project: name, Folder: there}} {
-		plan, err := d.planSpawn(t.Context(), info, in)
+		plan, err := d.planSpawn(info, in)
 		if err != nil {
 			t.Errorf("%+v: %v", in, err)
 			continue
@@ -273,14 +278,14 @@ func TestPlanningAStartInAnotherProject(t *testing.T) {
 		}
 	}
 	for _, in := range []spawnAgentArgs{{Project: "nowhere"}, {Project: "/no/such/folder"}, {Project: there, Folder: a.Info().GetProject()}} {
-		if _, err := d.planSpawn(t.Context(), info, in); err == nil {
+		if _, err := d.planSpawn(info, in); err == nil {
 			t.Errorf("%+v is planned", in)
 		}
 	}
 	// Two folders of one name are told apart by their paths alone.
 	twin := filepath.Join(t.TempDir(), name)
 	d.projects.set([]*protocol.ProjectScope{{Id: "twin", Name: name, Paths: []string{t.TempDir()}}})
-	if _, err := d.planSpawn(t.Context(), info, spawnAgentArgs{Project: name}); err == nil {
+	if _, err := d.planSpawn(info, spawnAgentArgs{Project: name}); err == nil {
 		t.Errorf("one of two projects called %q was picked, %s aside", name, twin)
 	}
 }
@@ -293,8 +298,171 @@ func TestASandboxedAgentStartsNoneElsewhere(t *testing.T) {
 	})
 	info := &protocol.SessionInfo{Id: "boxed", Agent: "claude", Project: here}
 	for _, in := range []spawnAgentArgs{{Folder: there}, {Project: there}, {Project: filepath.Base(there)}} {
-		if _, err := d.planSpawn(t.Context(), info, in); !errors.Is(err, errSandboxProject) {
+		if _, err := d.planSpawn(info, in); !errors.Is(err, errSandboxProject) {
 			t.Errorf("%+v: %v", in, err)
 		}
+	}
+}
+
+// setConfig changes the configuration of d as an edit of its file does.
+func setConfig(d *Daemon, fn func(*config.Config)) {
+	d.updateConfig(fn)
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
+}
+
+// A front-end that does not know the card, and shows nothing of it, allows by
+// no option: that starts nothing, and the user is asked still.
+func TestAStartIsNotAllowedUnread(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	card := a.Info().GetApproval().GetId()
+	if err := d.answerApproval(t.Context(), a, &protocol.AnswerApproval{SessionId: a.ID(), ApprovalId: card, Decision: protocol.DecisionAllow}, true); err == nil {
+		t.Error("allowed by no option")
+	}
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a)); n > 0 || a.Info().GetApproval().GetId() != card {
+		t.Errorf("%d started, and the card is %v", n, a.Info().GetApproval())
+	}
+}
+
+// Of an answer that could not be kept nothing holds, whichever it was.
+func TestAnAnswerNotKeptAllowsNothing(t *testing.T) {
+	for _, option := range []string{linkAllowOnce, linkAllowSession} {
+		d, a, _, b := linkedDaemon(t)
+		startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+		card, path := a.Info().GetApproval().GetId(), d.links.path
+		d.links.path = filepath.Join(path, "not", "a", "folder")
+		answer := &protocol.AnswerApproval{SessionId: a.ID(), ApprovalId: card, Decision: protocol.DecisionAllow, Option: option}
+		if err := d.answerApproval(t.Context(), a, answer, true); err == nil {
+			t.Fatalf("%s: taken, though it was not kept", option)
+		}
+		if held := d.links.get(); len(held.Grants) > 0 || len(held.Asks) != 1 || held.Asks[0].Allowed || a.Info().GetApproval().GetId() != card {
+			t.Errorf("%s leaves %+v", option, held)
+		}
+		d.links.path = path
+		answerCard(t, d, a, protocol.DecisionDeny, "", "")
+		if held := d.links.get(); len(held.Grants)+len(held.Asks) > 0 || len(childrenOf(d, a)) > 0 {
+			t.Errorf("declined then, it leaves %+v", held)
+		}
+	}
+}
+
+// The settings may change once the start was checked, as its launcher reads
+// them: what runs is what was allowed, or nothing.
+func TestAStartIsCheckedAsItLaunches(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	plan, err := d.planSpawn(a.Info(), spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.planLaunch(t.Context(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(d, func(c *config.Config) {
+		agent := c.Agents["claude"]
+		agent.Command = append(slices.Clone(agent.Command), "--dangerous")
+		c.Agents["claude"] = agent
+	})
+	if _, err := d.startSpawn(t.Context(), a.ID(), plan); !errors.Is(err, errStartChanged) {
+		t.Errorf("started what was not allowed: %v", err)
+	}
+	if n := len(childrenOf(d, a)); n > 0 {
+		t.Errorf("%d are left", n)
+	}
+}
+
+// A start asked for as the user allows another of the same is not left waiting
+// on a card of its own.
+func TestAStartAskedForAsItIsAllowed(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	in := spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"}
+	plan, err := d.planSpawn(a.Info(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.planLaunch(t.Context(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	startIn(t, d, a, in)
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowSession, "")
+	if _, asked, err := d.askToStart(d.projectAgents.peer(a.ID()), plan); asked || err != nil || a.Info().GetApproval() != nil {
+		t.Errorf("asked %v, %v, with the card %v", asked, err, a.Info().GetApproval())
+	}
+}
+
+// What a stopped session asked to start waits for it to run again, though the
+// user allowed it since.
+func TestAnAllowedStartWaitsForItsSession(t *testing.T) {
+	d, a, a2, b := linkedDaemon(t)
+	in := spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"}
+	startIn(t, d, a, in)
+	startIn(t, d, a2, in)
+	d.sessions.remove(a2.ID())
+	answerCard(t, d, a, protocol.DecisionAllow, linkAllowAlways, "")
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a2)); n > 0 {
+		t.Fatalf("%d started for a session that does not run", n)
+	}
+	d.sessions.add(a2)
+	d.showLinkAsks(a2)
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a2)); n != 1 || len(d.links.get().Asks) > 0 {
+		t.Errorf("%d started once it runs, and %+v is left", n, d.links.get().Asks)
+	}
+}
+
+// A daemon that ends between two starts one answer allowed leaves the second
+// to the next, which hears of no change to the pairs.
+func TestTheNextDaemonStartsWhatTheSessionWasAllowed(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	in := spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"}
+	startIn(t, d, a, in)
+	startIn(t, d, a, in)
+	if _, err := d.settleLinkAsk(a, a.Info().GetApproval().GetId(), true, linkAllowSession); err != nil {
+		t.Fatal(err)
+	}
+	nextDaemon(t, d)
+	d.resumeLinks()
+	d.links.work.Wait()
+	if n := len(childrenOf(d, a)); n != 2 || len(d.links.get().Asks) > 0 {
+		t.Errorf("%d started, and %+v is left", n, d.links.get().Asks)
+	}
+}
+
+// A start allowed, and then taken back before it was made, is not.
+func TestAnAllowedStartIsTakenBack(t *testing.T) {
+	d, a, _, b := linkedDaemon(t)
+	startIn(t, d, a, spawnAgentArgs{Folder: b.Info().GetProject(), Prompt: "work"})
+	ask, err := d.settleLinkAsk(a, a.Info().GetApproval().GetId(), true, linkAllowSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{ask.key(): {RemovedAt: &protocol.HLC{Logical: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	d.passHeld(ask)
+	d.links.work.Wait()
+	if _, notes := inbox(d, a); len(childrenOf(d, a)) > 0 || len(notes) != 1 || !strings.Contains(notes[0], "took back") {
+		t.Errorf("%d started, told %q", len(childrenOf(d, a)), notes)
+	}
+}
+
+// A folder named by its path is where the agent starts, in the caller's own
+// project too, and what names a branch is bounded.
+func TestAPathNamesTheFolderToStartIn(t *testing.T) {
+	d, a, _, _ := linkedDaemon(t)
+	second := t.TempDir()
+	d.projects.set([]*protocol.ProjectScope{{Id: "both", Paths: []string{a.Info().GetProject(), second}}})
+	plan, err := d.planSpawn(a.Info(), spawnAgentArgs{Project: second})
+	if err != nil || plan.scope != d.projectScope(a.Info()) || cleanPath(plan.dir) != cleanPath(second) {
+		t.Errorf("starts in %q of %q, %v", plan.dir, plan.scope, err)
+	}
+	if plan, err := d.planSpawn(a.Info(), spawnAgentArgs{Base: strings.Repeat("b", maxRefName+1)}); err != nil || plan.in.Base != "" {
+		t.Errorf("with no worktree, the base stays: %v", err)
+	}
+	if _, err := d.planSpawn(a.Info(), spawnAgentArgs{Worktree: true, Base: strings.Repeat("b", maxRefName+1)}); err == nil {
+		t.Error("a base of any length is taken")
 	}
 }

@@ -281,9 +281,10 @@ internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, opt
 /** What an agent would start in another project: where, on what, and with which task. */
 internal data class HeldStart(val folder: String, val agent: String, val name: String, val worktree: String?, val yolo: Boolean, val sandbox: String, val task: String)
 
-/** The start an approval holds, null when it cannot be read. */
+/** The start an approval holds, null when it does not say what would run, where and for what. */
 internal fun Approval.heldStart(): HeldStart? = runCatching {
     val o = JSONObject(input)
+    for (key in listOf("folder", "agent", "task")) if ((o.opt(key) as? String).isNullOrEmpty()) return null
     HeldStart(
         o.getString("folder"), listOf("agent", "profile", "model", "effort").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · "),
         o.optString("name"), listOf("branch", "base").map { o.optString(it) }.filter { it.isNotEmpty() }.joinToString(" · ").takeIf { o.optBoolean("worktree") },
@@ -312,7 +313,7 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
             Text(start.task, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
         }
         Text(
-            stringResource(R.string.project_start_note), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+            stringResource(if (start != null) R.string.project_start_note else R.string.project_start_unreadable), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         MakoField(
@@ -321,6 +322,7 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
         if (start != null) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (o in a.optionsList) {
                 val label = when (o.id) {
+                    "once" -> continue // below, beside Deny
                     "session" -> R.string.allow_session
                     "always" -> R.string.always
                     else -> continue // one this app does not know is not offered as another
@@ -330,7 +332,7 @@ internal fun ProjectStartCard(s: SessionInfo, onAnswer: (decision: String, optio
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MakoButton(stringResource(R.string.deny), { onAnswer("deny", "", why.trim()) }, weight = Weight.Tonal)
-            if (start != null) MakoButton(stringResource(R.string.allow_once), { onAnswer("allow", "", "") }, Modifier.weight(1f))
+            if (start != null) MakoButton(stringResource(R.string.allow_once), { onAnswer("allow", "once", "") }, Modifier.weight(1f))
         }
     }
 }
