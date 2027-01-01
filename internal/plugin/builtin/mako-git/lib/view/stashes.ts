@@ -4,7 +4,7 @@ import type { PanelState, ScopeContext, StashPreviewState, Translator, Ui, UiNod
 import { ago } from "../i18n.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { countTexts, renderSectionHeader, statusLetter } from "./changes.js";
-import { makeContextMenu } from "./parts.js";
+import { listNote, makeContextMenu } from "./parts.js";
 
 const MAX_STASH_PREVIEW_FILES = 100;
 
@@ -93,7 +93,7 @@ export function renderStashesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
     return ui.column([
       head,
       ui.card([
-        ui.text(t("No stashes."), { key: "stashes-empty", size: "small", tone: "muted" }),
+        listNote(ui, "stashes-empty", t("No stashes.")),
       ], { key: "stashes-empty-pad", variant: "ghost", gap: 0 }),
     ], { key: "stashes-section", gap: 2 });
   }

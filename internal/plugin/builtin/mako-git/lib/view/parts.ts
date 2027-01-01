@@ -14,6 +14,15 @@ export function note(ui: Ui, key: string, text: string, tone: Tone = "muted"): U
   return ui.card([ui.text(text, { key: `${key}-text`, size: "small", tone })], { key, variant: "section", gap: 0 });
 }
 
+// listNote is a quiet line among a list's rows, its text under theirs: past
+// a small ghost button's padding, its icon and the gap after it, 24 in all.
+export function listNote(ui: Ui, key: string, text: string): UiNode {
+  return ui.row([
+    ui.spacer({ key: "indent" }).gap(18),
+    ui.text(text, { key: `${key}-text`, size: "small", tone: "muted", grow: 1 }),
+  ], { key, gap: 6 });
+}
+
 // sectionTitle is a section's heading: its name, its count, and whatever
 // stands at the row's end.
 export function sectionTitle(ui: Ui, key: string, title: string, count: number, trailing?: UiNode[]): UiNode {

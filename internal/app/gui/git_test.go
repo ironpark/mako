@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -288,6 +289,23 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	probeUntil(t, p, "the pop", func() bool {
 		return changeRow(gitTree(), "notes.txt") != nil
 	})
+	// With none left, the section says so in line with its heading.
+	probeUntil(t, p, "no stashes", func() bool {
+		return findUiNodeKindText(gitTree(), "text", "No stashes.") != nil
+	})
+	texts := map[string]float64{}
+	p.OnInspect(func(f *inspect.Frame) {
+		f.DescribeAll()
+		for _, n := range f.Nodes {
+			if n.Name == "Text" {
+				texts[n.Label] = n.Rect.Origin.X
+			}
+		}
+	})
+	p.Frame()
+	if head, note := texts["Stashes"], texts["No stashes."]; head == 0 || head != note {
+		t.Fatalf("No stashes. starts at %v, its heading at %v", note, head)
+	}
 
 	// Discarding opens a danger confirm dialog first, then removes notes.txt.
 	m.blockEvent(gitPluginBlock, gitScope(), findUiNodeSuffix(gitTree(), "op-discard-all").GetId(), protocol.UiTap, "", nil)

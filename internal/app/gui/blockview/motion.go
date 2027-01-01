@@ -140,24 +140,34 @@ func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // tabStrip is an underlined strip of tabs whose underline slides from the
-// tab it was under to the one picked, along motions kept in the form.
+// tab it was under to the one picked, along motions kept in the form. Tabs
+// that do not fit side by side take more rows, each but the last with a rule
+// under it, as the strip has, for the underline to sit on.
 type tabStrip struct {
 	tabs   []ggui.Widget
 	active int
 	gap    float64
 	x, w   *ggui.Motion
 	line   color.Color
+	rule   color.Color // between rows
+	bleed  float64     // how far the rules run past the strip's sides
 
-	resolved color.Color
-	rects    []ggui.Rect
-	lineX    float64
-	lineW    float64
-	lineY    float64
+	resolved, ruled color.Color
+
+	rects []ggui.Rect
+	rules []float64 // the tops of the rules between rows
+	lineX float64
+	lineW float64
+	lineY float64
 }
+
+// tabRule is how thick the rule between two rows of tabs is.
+const tabRule = 1.0
 
 func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.resolved = ggui.ResolveColor(s.line, env)
-	s.rects = s.rects[:0]
+	s.ruled = ggui.ResolveColor(s.rule, env)
+	s.rects, s.rules = s.rects[:0], s.rules[:0]
 	// Measure each label against the whole panel before choosing breaks.
 	// Aim for two balanced rows when a single row would hide later tabs.
 	var total, height float64
@@ -174,10 +184,16 @@ func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if x > 0 && (next > c.MaxW || (y == 0 && total-s.gap > c.MaxW && x >= total/2)) {
 			x = 0
 			y += height
+			s.rules = append(s.rules, y)
+			y += tabRule
 		}
-		r.Origin = ggui.Pt(x, y+(height-r.Size.H)/2)
+		// A row's tabs end together, on its rule.
+		r.Origin = ggui.Pt(x, y+height-r.Size.H)
 		x += r.Size.W + s.gap
 		width = max(width, x-s.gap)
+	}
+	if len(s.rules) > 0 {
+		width = c.MaxW // the rules go from side to side
 	}
 	if s.active >= 0 && s.active < len(s.rects) {
 		at := s.rects[s.active]
@@ -191,6 +207,9 @@ func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (s *tabStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for _, y := range s.rules {
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X-s.bleed, r.Origin.Y+y), ggui.Sz(r.Size.W+2*s.bleed, tabRule)), s.ruled)
+	}
 	for i, t := range s.tabs {
 		at := s.rects[i]
 		dst.Paint(t, ggui.Rct(r.Origin.Add(at.Origin), at.Size))

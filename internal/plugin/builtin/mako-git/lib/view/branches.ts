@@ -3,7 +3,7 @@
 import type { PanelState, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
-import { countedFilter, makeContextMenu } from "./parts.js";
+import { countedFilter, listNote, makeContextMenu } from "./parts.js";
 
 export function renderBranchContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const current = (s.status && s.status.branch) || "HEAD";
@@ -106,7 +106,7 @@ export function renderBranchesSection(s: PanelState, ui: Ui, ctx: ScopeContext):
   rows.push(filter);
 
   if (query && totalMatched === 0) {
-    rows.push(ui.text(t("No matching branches."), { key: "branches-filter-empty", size: "small", tone: "muted" }));
+    rows.push(listNote(ui, "branches-filter-empty", t("No matching branches.")));
     return ui.column([
       head,
       ui.card(rows, { key: "branches-list", variant: "ghost", gap: 1 }),
@@ -141,11 +141,7 @@ export function renderBranchesSection(s: PanelState, ui: Ui, ctx: ScopeContext):
   if (!query && localTotalPages > 1) {
     rows.push(renderBranchPager(ui, t, "local", localPage, localTotalPages, localStart, localSlice.length, filteredLocal.length));
   } else if (query && filteredLocal.length > localSlice.length) {
-    rows.push(ui.text(t("{count} more branches", { count: filteredLocal.length - localSlice.length }), {
-      key: "br-local-more",
-      size: "small",
-      tone: "muted",
-    }));
+    rows.push(listNote(ui, "br-local-more", t("{count} more branches", { count: filteredLocal.length - localSlice.length })));
   }
 
   if (filteredRemote.length > 0) {
@@ -176,11 +172,7 @@ export function renderBranchesSection(s: PanelState, ui: Ui, ctx: ScopeContext):
     if (!query && remoteTotalPages > 1) {
       rows.push(renderBranchPager(ui, t, "remote", remotePage, remoteTotalPages, remoteStart, remoteSlice.length, filteredRemote.length));
     } else if (query && filteredRemote.length > remoteSlice.length) {
-      rows.push(ui.text(t("{count} more branches", { count: filteredRemote.length - remoteSlice.length }), {
-        key: "br-remote-more",
-        size: "small",
-        tone: "muted",
-      }));
+      rows.push(listNote(ui, "br-remote-more", t("{count} more branches", { count: filteredRemote.length - remoteSlice.length })));
     }
   }
 

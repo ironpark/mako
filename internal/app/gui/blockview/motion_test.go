@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -266,5 +267,37 @@ func TestAppearingSkipsLayerOnceFinished(t *testing.T) {
 	p.Draw(img)
 	if got := p.Layers(); got != 0 {
 		t.Fatalf("completed appear used %d layers, want 0", got)
+	}
+}
+
+// Tabs that take two rows have a rule between them, which the underline of a
+// tab in the first row sits on rather than hanging between the rows.
+func TestWrappedTabsSitOnRules(t *testing.T) {
+	tab := func() ggui.Widget {
+		return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 30)) },
+			func(*ggui.Canvas, ggui.Rect) {})
+	}
+	strip := func(active int) *tabStrip {
+		return &tabStrip{tabs: []ggui.Widget{tab(), tab(), tab(), tab()}, active: active, gap: 2,
+			line: skin.AccentBright, rule: skin.Border, x: &ggui.Motion{}, w: &ggui.Motion{}}
+	}
+	at := func(s *tabStrip, w float64) ggui.Size {
+		return s.Layout(ggui.Constraints{MaxW: w, MaxH: ggui.Unbounded}, ggui.Env{})
+	}
+	one := strip(1)
+	if size := at(one, 400); len(one.rules) != 0 || size.H != 30 || one.lineY != 30 {
+		t.Fatalf("on one row: rules %v, size %v, underline at %v", one.rules, size, one.lineY)
+	}
+	first, last := strip(1), strip(3)
+	size := at(first, 200)
+	at(last, 200)
+	if size.W != 200 {
+		t.Fatalf("the rules are in a strip %v wide of 200", size.W)
+	}
+	if len(first.rules) != 1 || first.lineY != first.rules[0] {
+		t.Fatalf("the first row's underline ends at %v, the rules are at %v", first.lineY, first.rules)
+	}
+	if last.lineY != size.H || last.rects[3].Origin.Y != first.rules[0]+tabRule {
+		t.Fatalf("the last row is at %v, its underline ends at %v of %v", last.rects[3], last.lineY, size)
 	}
 }
