@@ -63,9 +63,11 @@ type settingsState struct {
 	// Configuration mirrors edited outside the drafts. WorkspaceSync,
 	// PluginSync, and AgentSync control whether this node shares workspace,
 	// plugin config, and agent config with mutually trusted peers.
-	WorkspaceSync  *ggui.StateValue[bool]
-	PluginSync     *ggui.StateValue[bool]
-	AgentSync      *ggui.StateValue[bool]
+	WorkspaceSync *ggui.StateValue[bool]
+	PluginSync    *ggui.StateValue[bool]
+	AgentSync     *ggui.StateValue[bool]
+	// AgentLinks are the pairs of projects whose agents may message each other.
+	AgentLinks     *ggui.StateValue[[][2]string]
 	IsolateHome    *ggui.StateValue[bool]
 	AgentMCPMode   *ggui.StateValue[string]
 	AdaptiveTitles *ggui.StateValue[bool]
@@ -167,6 +169,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		WorkspaceSync:         ggui.State(workspaceSyncs(cfg)),
 		PluginSync:            ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
+		AgentLinks:            ggui.State[[][2]string](nil),
 		IsolateHome:           ggui.State(cfg.IsolateHome),
 		AdaptiveTitles:        ggui.State(cfg.AdaptiveTitles),
 		FollowUp:              ggui.State(followUpOf(cfg)),

@@ -229,6 +229,7 @@
     <string name="mako_note_about">Mako 关于 %1$s 的提示</string>
     <string name="message_pending">尚未接收</string>
     <string name="message_removed">接收方已移除</string>
+    <string name="message_withdrawn">已撤回</string>
     <string name="pending_messages">%1$d 条待接收</string>
     <string name="this_session">此会话</string>
     <string name="new_file">新建文件</string>
@@ -253,6 +254,7 @@
         <item quantity="other">还有 %1$d 个问题</item>
     </plurals>
     <string name="notice_plan">%1$s 已拟好计划</string>
+    <string name="notice_project_message">%1$s 想向另一个项目发送消息</string>
     <string name="plan_ready">要执行此计划吗？</string>
     <string name="review">查看</string>
     <string name="plan_auto">是，使用自动模式</string>
@@ -261,6 +263,10 @@
     <string name="keep_planning">继续规划</string>
     <string name="plan_change_hint">告诉智能体要改什么</string>
     <string name="deny_reason_hint">告诉智能体应该改做什么</string>
+    <string name="project_message_title">允许此智能体向项目 %1$s 发送消息吗？</string>
+    <string name="project_message_to">发送给 %1$s</string>
+    <string name="project_message_note">对方的智能体可以回复。它不能读取、监视或停止对方。选择“始终”后，两个项目的所有智能体都可以在你的所有计算机上互发消息。</string>
+    <string name="allow_session">仅此会话</string>
     <string name="always_allow">始终允许 %1$s</string>
     <string name="allow_accept_edits">允许，并自动接受后续编辑</string>
     <string name="allow_auto">允许，并切换到自动模式</string>

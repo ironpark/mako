@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionRouteSeq
+const Revision = RevisionAgentLinks
+
+// RevisionAgentLinks adds WorkspaceState.agent_links and approvals of kind
+// ToolProjectMessage. An older daemon drops the links from an edit.
+const RevisionAgentLinks = 114
 
 // RevisionRouteSeq adds Node.route_seq and NodeState.routes_wanted: a route
 // goes with a number that tells whether it is still so, and one to a node that
@@ -718,6 +722,10 @@ const (
 	ToolSecret     = "secret"      // asks the user for a secret, sealed to Approval.secret_pub
 	ToolCommand    = "command"     // what a slash command the user typed printed
 	ToolSummary    = "summary"     // the summary a compaction leaves
+
+	// ToolProjectMessage has an agent write to those of another project: the
+	// approval has the messages Mako holds until the user allows it.
+	ToolProjectMessage = "project_message"
 )
 
 // How a BackgroundTask ended, as BackgroundTask.status says.

@@ -17,10 +17,10 @@ receive these tools.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_agents` | `{}` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. |
+| `list_agents` | Optional `other_projects` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. With `other_projects: true`, also the agents of this node's other projects that take messages; see [Messages to another project](#messages-to-another-project). |
 | `list_agent_profiles` | Optional `node` | Only the spawnable agent configurations and profile presets on this node (or on another node of this project when `node` is specified), plus other project `nodes` and their presets. |
 | `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
-| `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. |
+| `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. A message to an agent of another project may wait for the user first; see [Messages to another project](#messages-to-another-project). |
 | `read_messages` | Optional `after_id`, `ack_through`, `limit` | Instant, non-blocking snapshot of pending messages in your inbox. Returns `messages` and `next_after_id`. |
 | `watch_agent` | `session_id`, optional `until` (`turn` or `output`), `text` | Registers a non-blocking one-shot notification for another agent in the project: Mako pushes a note into your session when its turn ends (`until=turn`, default), when its terminal prints `text` (`until=output`, this node only), or early if it waits on the user or exits. Returns immediately (`watch_id` or `already_matched: true`). |
 | `read_agent` | `session_id`, optional `turns` (0 to 20, default 3), optional `from_turn`, `to_turn` (1-based inclusive) | Reads an agent session of this project (including your own session ID after a mid-session handoff), on this node or another: its session state, handoff history, and latest conversation turns or an explicit 1-based range of earlier turns across prior handoff segments. Read-only and instant; see [Reading another agent](#reading-another-agent). |
@@ -430,6 +430,47 @@ peers, in the state it sends them, which such project each of its agents is in,
 which multi-folder projects it holds, and whether each agent takes messages or
 is spawnable, so the two nodes must let each other in, or reach each other
 through nodes that do. A folder outside such a project is one node's only.
+
+### Messages to another project
+
+An agent can also write to one of another project on its node, once the user
+allows it. `list_agents` with `other_projects: true` (`mako-msg list
+--other-projects`) lists them in `other_projects`: each project's `name`,
+whether messages to it are `allowed` already, and of each agent that takes
+messages its `id`, `agent` and `messaging`. Its `name` is there only when the
+user gave it, as one that Mako or the agent made up says what the agent works
+on.
+
+The first message to a project is held. `send_message` returns at once with
+`state: "pending_approval"` and the `approval_id` of a card on the sender's
+session, which shows whom the message is for and what it says. Whatever else
+the session sends to that project meanwhile joins the card, up to 16 messages
+of 64 KiB together, which the card shows in full. The user answers on the desktop or on Android:
+
+- **Allow for this session** lets this session write to that project's agents
+  while it stays in the project it is in.
+- **Always allow** lets every agent of the two projects write to each other.
+  It is kept in the workspace, and so goes for all the user's computers that
+  share one. **Settings ▸ Agents & profiles ▸ Every agent**
+  lists these pairs.
+- **Deny** delivers nothing, and the agent is told the reason the user gives.
+
+Either way of allowing sends what was held, and lets the other project's
+agents answer. The agent hears what became of its messages in a note. The card
+outlives the turn and the daemon. While the session is stopped it is away, and
+it comes back as the session starts again; deleting the session withdraws it.
+
+A permission is for messages alone: an agent reads, watches and stops none of
+another project. Removing a pair in Settings also ends what the user allowed
+single sessions of the two projects, and withdraws the messages no agent has
+been given yet, which their recipient then finds in no inbox or history, and
+their sender with the state `withdrawn`. One already handed to an agent stays
+with it.
+
+A sandboxed agent writes only to agents of its project no less confined than
+itself, and to the one that started it. It is told of no other project, and the user is not
+asked to let it out. So an agent outside a sandbox can write to a sandboxed one
+of another project, which then cannot answer.
 
 ## Reading another agent
 

@@ -372,6 +372,7 @@ func (d *Daemon) syncsWorkspace() bool {
 func (d *Daemon) workspaceChanged() {
 	d.changes.fireWorkspace()
 	d.syncWorkspaceProjects()
+	d.settleLinks()
 }
 
 // syncWorkspaceProjects keeps as this node's projects those the workspace
@@ -494,6 +495,7 @@ func (d *Daemon) handleWorkspace(ctx context.Context, stream *transport.Stream, 
 	changed := false
 	switch {
 	case ws.GetState() != nil:
+		onlyUnlinks(ws.GetState())
 		changed, err = d.editWorkspace(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()), true)
 	case len(ws.GetDoc()) > 0:
 		changed, err = d.workspace.takeLegacy(ws.GetDoc())

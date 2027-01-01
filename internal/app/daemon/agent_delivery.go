@@ -74,6 +74,10 @@ func (d *Daemon) deliverPending(peer *agentPeer) (again time.Duration, changed <
 		return deliveryPoll, changed
 	}
 	batch := deliveryOf(inbox)
+	if !messages.hand(peer.id, batch) {
+		return deliveryPoll, changed
+	}
+	defer messages.handed(peer.id)
 	through := batch[len(batch)-1].ID
 	st, err := d.deliverNativeAgentMessages(peer, batch)
 	switch st {

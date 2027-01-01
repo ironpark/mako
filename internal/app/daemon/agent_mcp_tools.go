@@ -109,6 +109,28 @@ type listAgentsResult struct {
 	Agents    []agentSummary   `json:"agents"`
 	Nodes     []projectNode    `json:"nodes,omitempty"`
 	Available []availableAgent `json:"available"`
+	// Others are the other projects, when asked for.
+	Others []otherProject `json:"other_projects,omitempty"`
+}
+
+// otherProject is a project other than the caller's, with those of its agents
+// that take messages.
+type otherProject struct {
+	Name    string       `json:"name"`
+	Allowed bool         `json:"allowed" jsonschema:"Whether a message to its agents is delivered without asking the user."`
+	Agents  []otherAgent `json:"agents"`
+}
+
+// otherAgent is all an agent is told of one in another project: its name only
+// when the user gave it, as one made up says what the agent works on.
+type otherAgent struct {
+	ID        string `json:"id"`
+	Agent     string `json:"agent"`
+	Name      string `json:"name,omitempty"`
+	Messaging bool   `json:"messaging"`
+}
+type listAgentsArgs struct {
+	OtherProjects bool `json:"other_projects,omitempty" jsonschema:"Also list the agents of this node's other projects that take messages. The user is asked before the first message to a project is delivered."`
 }
 type spawnAgentArgs struct {
 	Agent    string `json:"agent,omitempty" jsonschema:"Agent to launch; defaults to this session's agent. Use list_agent_profiles for spawnable choices on the target node."`

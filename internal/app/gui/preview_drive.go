@@ -25,6 +25,9 @@ import (
 //	settings <section>        Settings at a section: plugins, ...
 //	workspace                 back to the sessions
 //	wait <text>               until the window's text holds it (2 minutes)
+//	chat <session>            a session, in its Chat
+//	inbox                     Needs You
+//	tap <name>                a control, by its name
 //	install <id>              install a plugin from the store, as its button does
 //	shot <name>               a PNG of the window, after it settles
 //	done                      the end
@@ -81,6 +84,12 @@ func drivePreview(m *model, p func() *ggui.Probe, sig string, do func(func()) pr
 			pending = []previewStep{do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10), ack(cmd)}
 		case "wait":
 			waiting, since = arg, time.Now()
+		case "chat":
+			pending = []previewStep{do(func() { m.selectSession(arg); m.setChatMode(arg, true) }), frames(20), ack(cmd)}
+		case "inbox":
+			pending = []previewStep{do(m.openInbox), frames(20), ack(cmd)}
+		case "tap":
+			pending = []previewStep{func() (bool, error) { p().Tap(arg); return true, nil }, frames(20), ack(cmd)}
 		case "install":
 			pending = []previewStep{do(func() { m.installPlugin(protocol.InstallOp, arg, "") }), frames(5), ack(cmd)}
 		case "frames":

@@ -453,6 +453,8 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 	case "acknowledged", "delivered":
 	case "removed":
 		state = T("Recipient removed")
+	case "withdrawn":
+		state = T("Withdrawn")
 	default:
 		state, tint = T("Not yet received"), skin.DotWaiting
 	}

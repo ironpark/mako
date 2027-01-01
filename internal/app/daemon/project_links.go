@@ -1,0 +1,635 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/wire/crdtwire"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
+	"github.com/ironpark/mako/pkg/crdt"
+	"github.com/ironpark/mako/pkg/fsutil"
+)
+
+// An agent writes to those of its own project, and to its lead and its team.
+// To write to one of another project it needs the user: its message is held,
+// and a card on its session asks. The user allows the session to write to that
+// project, or every agent of the two projects to write to each other, which
+// the workspace keeps (WorkspaceState.agent_links) and every node of the user's
+// goes by. Either lets the other project's agents answer. It lets no agent
+// read, watch or stop one of another project: reachable and readable have no
+// part in it.
+
+// messageHeld is the state of a message that waits for the user to allow it.
+const messageHeld = "pending_approval"
+
+// linkAllowAlways is the option of a card that allows the two projects for good.
+const linkAllowAlways = "always"
+
+// maxHeldMessages is how many messages one card holds.
+const maxHeldMessages = 16
+
+// maxHeldBytes is how much the messages of one card are together. The card, which
+// every front-end is sent, shows them whole.
+const maxHeldBytes = 64 << 10
+
+var (
+	errLinkAsksFull = fmt.Errorf("the user has yet to answer whether you may write to that project, and no more than %d messages of %d KiB together wait on it; nothing was sent", maxHeldMessages, maxHeldBytes>>10)
+	errLinkAskGone  = errors.New("that request was answered, or changed since it was shown")
+)
+
+// linkGrant lets the agent of a session, while it is in Project, write to
+// those of Other, and them to it.
+type linkGrant struct {
+	Session string `json:"session"`
+	Project string `json:"project"`
+	Other   string `json:"other"`
+	// Removed is when the pair was last taken back, as the workspace had it
+	// when the user allowed this. A later one, from any node, ends the grant
+	// too. The two are compared and no time of the grant's own, as the clocks
+	// of two nodes do not tell which of them the user was on first.
+	Removed crdt.HLC `json:"removed,omitzero"`
+}
+
+// linkAsk is a request of a session to write to a project. Its card is shown
+// while the session runs, and the request stands until the user answers it or
+// the session is deleted. Allowed, it stays until all it holds is sent, for the
+// next daemon to go on with.
+type linkAsk struct {
+	ID        string        `json:"id"`
+	Session   string        `json:"session"`
+	Project   string        `json:"project"`
+	Other     string        `json:"other"`
+	OtherName string        `json:"other_name"`
+	Since     time.Time     `json:"since"`
+	Messages  []heldMessage `json:"messages"`
+
+	Allowed bool     `json:"allowed,omitempty"`
+	Sent    int      `json:"sent,omitempty"`   // how many of Messages went, and are gone from it
+	Failed  []string `json:"failed,omitempty"` // those that could not, and why
+}
+
+// of reports whether a asks the user what b does.
+func (a linkAsk) of(b linkAsk) bool {
+	return !a.Allowed && a.Session == b.Session && a.Project == b.Project && a.Other == b.Other
+}
+
+type heldMessage struct {
+	To   string `json:"to"`
+	Name string `json:"name,omitempty"`
+	Text string `json:"text"`
+}
+
+// agentLinks holds what the user allowed single sessions, and what they are
+// asked, on disk: a daemon started again asks again.
+type agentLinks struct {
+	// asking is held while a request and the card of it on its session change,
+	// so that the two say the same. It is locked before mu.
+	asking sync.Mutex
+
+	mu   sync.Mutex
+	path string
+	data linksFile
+	// settled are the pairs settleLinks last went by.
+	settled map[string]*protocol.ElementMeta
+
+	// work are the held messages being sent on, none once closing is set.
+	work    sync.WaitGroup
+	closing bool
+}
+
+// start runs fn beside what called it, unless the daemon is closing.
+func (l *agentLinks) start(fn func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.closing {
+		l.work.Go(fn)
+	}
+}
+
+// closeAndWait starts no more, and waits for what runs.
+func (l *agentLinks) closeAndWait() {
+	l.mu.Lock()
+	l.closing = true
+	l.mu.Unlock()
+	l.work.Wait()
+}
+
+type linksFile struct {
+	Grants []linkGrant `json:"grants,omitempty"`
+	Asks   []linkAsk   `json:"asks,omitempty"`
+}
+
+func (l *agentLinks) load(dir string) (aside string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.path = filepath.Join(dir, "agent-links.json")
+	return loadKept(l.path, func(data []byte) error {
+		var kept linksFile
+		if err := json.Unmarshal(data, &kept); err != nil {
+			return err
+		}
+		kept.Asks = slices.DeleteFunc(kept.Asks, func(a linkAsk) bool {
+			return a.ID == "" || a.Session == "" || len(a.Messages) == 0 && !a.Allowed
+		})
+		l.data = kept
+		return nil
+	})
+}
+
+// change replaces what is held with what fn makes of it, once it is on disk.
+// fn is given slices of its own.
+func (l *agentLinks) change(fn func(*linksFile) error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next := linksFile{Grants: slices.Clone(l.data.Grants), Asks: slices.Clone(l.data.Asks)}
+	if err := fn(&next); err != nil {
+		return err
+	}
+	if l.path != "" {
+		data, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if len(next.Grants)+len(next.Asks) == 0 {
+			if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else if err := fsutil.Write(l.path, data); err != nil {
+			return err
+		}
+	}
+	l.data = next
+	return nil
+}
+
+func (l *agentLinks) get() linksFile {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.data
+}
+
+// sessionOf is the session the card id asks of, and whether there is one.
+func (l *agentLinks) sessionOf(id string) (string, bool) {
+	ask, ok := l.ask(id)
+	return ask.Session, ok
+}
+
+// ask is the request the card id shows.
+func (l *agentLinks) ask(id string) (linkAsk, bool) {
+	for _, ask := range l.get().Asks {
+		if ask.ID == id && !ask.Allowed {
+			return ask, true
+		}
+	}
+	return linkAsk{}, false
+}
+
+func (l *agentLinks) owns(id string) bool {
+	_, ok := l.sessionOf(id)
+	return ok
+}
+
+// update replaces the request id by what fn makes of it, and drops it when fn
+// reports false. It reports whether there was one.
+func (l *agentLinks) update(id string, fn func(*linkAsk) bool) (found bool, err error) {
+	err = l.change(func(f *linksFile) error {
+		i := slices.IndexFunc(f.Asks, func(a linkAsk) bool { return a.ID == id })
+		if found = i >= 0; !found {
+			return nil
+		}
+		if !fn(&f.Asks[i]) {
+			f.Asks = slices.Delete(f.Asks, i, i+1)
+		}
+		return nil
+	})
+	return found, err
+}
+
+// forget drops what is held of session id, deleted.
+func (l *agentLinks) forget(id string) {
+	held := l.get()
+	if !slices.ContainsFunc(held.Grants, func(g linkGrant) bool { return g.Session == id }) &&
+		!slices.ContainsFunc(held.Asks, func(a linkAsk) bool { return a.Session == id }) {
+		return
+	}
+	// One that could not be written down is of a session that is no more.
+	_ = l.change(func(f *linksFile) error {
+		f.Grants = slices.DeleteFunc(f.Grants, func(g linkGrant) bool { return g.Session == id })
+		f.Asks = slices.DeleteFunc(f.Asks, func(a linkAsk) bool { return a.Session == id })
+		return nil
+	})
+}
+
+// linkKey names the project of scope as a permission does, the same on every
+// node: a folder no project holds is this node's.
+func (d *Daemon) linkKey(scope string) string {
+	if shared(scope) {
+		return scope
+	}
+	return "folder:" + d.config().NodeID + ":" + scope
+}
+
+// mayMessage reports whether the agent of session from, in scope, may write to
+// the one of info: it reaches it, or the user allowed it.
+func (d *Daemon) mayMessage(scope, from string, info *protocol.SessionInfo) bool {
+	if d.reachable(scope, from, info) {
+		return true
+	}
+	return isAgent(info) && !d.sandboxed(from) && d.linked(from, d.linkKey(scope), info.GetId(), d.linkKey(d.projectScope(info)))
+}
+
+// linked reports whether the user allows the agents of sessions from and to,
+// in those projects, to write to each other.
+func (d *Daemon) linked(from, fromProject, to, toProject string) bool {
+	st := d.workspace.get(false).GetState()
+	if workspace.MayMessage(st, fromProject, toProject) {
+		return true
+	}
+	return slices.ContainsFunc(d.links.get().Grants, func(g linkGrant) bool {
+		return (g.Session == from && g.Project == fromProject && g.Other == toProject ||
+			g.Session == to && g.Project == toProject && g.Other == fromProject) && grantHolds(st, g)
+	})
+}
+
+// grantHolds reports whether the pair of g was not taken back since.
+func grantHolds(st *protocol.WorkspaceState, g linkGrant) bool {
+	key := workspace.MessageLink(g.Project, g.Other)
+	return !removedAt(st, key).After(g.Removed, key)
+}
+
+// removedAt is when the entry key of agent_links was last taken back, zero for
+// never.
+func removedAt(st *protocol.WorkspaceState, key string) crdt.HLC {
+	return crdtwire.ToHLC(st.GetAgentLinks()[key].GetRemovedAt())
+}
+
+// onlyUnlinks leaves of a front-end's edit only the pairs it takes back: what
+// adds one is the user's answer to a card.
+func onlyUnlinks(delta *protocol.WorkspaceState) {
+	for key, e := range delta.GetAgentLinks() {
+		if e.GetRemovedAt() == nil || !workspace.IsLink(key) {
+			delete(delta.AgentLinks, key)
+			continue
+		}
+		delta.AgentLinks[key] = &protocol.ElementMeta{RemovedAt: e.GetRemovedAt()}
+	}
+}
+
+// askToMessage holds text, from peer's agent to the one of info in another
+// project, and asks the user. A session asks once of a project: what it sends
+// there meanwhile joins the card.
+func (d *Daemon) askToMessage(peer *agentPeer, info *protocol.SessionInfo, text string) (agentMessage, error) {
+	if d.sandboxed(peer.id) {
+		return agentMessage{}, errSandboxReach // not even to one in a sandbox as tight
+	}
+	if !d.canReceiveAgentMessage(info) || d.isLocalSSHSession(info.GetId()) {
+		return agentMessage{}, errNotInProject
+	}
+	s := peer.session
+	ask := linkAsk{
+		ID: approvalID(), Session: peer.id, Since: time.Now().UTC(),
+		Project: d.linkKey(d.projectScope(s.Info())), Other: d.linkKey(d.projectScope(info)), OtherName: d.projectName(info),
+		Messages: []heldMessage{{To: info.GetId(), Name: d.givenName(info.GetId()), Text: text}},
+	}
+	d.links.asking.Lock()
+	defer d.links.asking.Unlock()
+	replaced := ""
+	err := d.links.change(func(f *linksFile) error {
+		i := slices.IndexFunc(f.Asks, ask.of)
+		if i < 0 {
+			f.Asks = append(f.Asks, ask)
+			return nil
+		}
+		was := f.Asks[i]
+		replaced, ask.Since, ask.Messages = was.ID, was.Since, append(slices.Clone(was.Messages), ask.Messages...)
+		size := 0
+		for _, msg := range ask.Messages {
+			size += len(msg.Text)
+		}
+		if len(ask.Messages) > maxHeldMessages || size > maxHeldBytes {
+			return errLinkAsksFull
+		}
+		f.Asks[i] = ask
+		return nil
+	})
+	if err != nil {
+		return agentMessage{}, err
+	}
+	card := d.linkCard(s.Info(), ask)
+	if replaced == "" || !s.ReplaceDetachedApproval(replaced, card) {
+		if _, err := s.HoldDetachedApproval(card); err != nil {
+			_, dropped := d.links.update(ask.ID, func(*linkAsk) bool { return false })
+			return agentMessage{}, errors.Join(fmt.Errorf("nothing was sent: %w", err), dropped)
+		}
+	}
+	return agentMessage{From: peer.id, To: info.GetId(), Text: text, Created: time.Now().UTC(), State: messageHeld, ApprovalID: ask.ID}, nil
+}
+
+// givenName is the name the user gave session id, "" for none.
+func (d *Daemon) givenName(id string) string {
+	if rec, ok := d.storeSessions().Get(id); ok && rec.Meta.UserNamed {
+		return protocol.SanitizeTitleLine(rec.Meta.Name)
+	}
+	return ""
+}
+
+// linkCardInput is what the card of a linkAsk says.
+type linkCardInput struct {
+	Project  string        `json:"project"`
+	From     string        `json:"from_project"`
+	Messages []heldMessage `json:"messages"`
+}
+
+func (d *Daemon) linkCard(sender *protocol.SessionInfo, ask linkAsk) *protocol.Approval {
+	input, _ := json.Marshal(linkCardInput{Project: ask.OtherName, From: d.projectName(sender), Messages: ask.Messages})
+	return &protocol.Approval{
+		Id: ask.ID, Tool: "send_message", Kind: protocol.ToolProjectMessage, Detail: ask.OtherName, Input: string(input),
+		Since: timestamppb.New(ask.Since), Options: []*protocol.ApprovalOption{{Id: linkAllowAlways}},
+	}
+}
+
+// showLinkAsks shows s, as it starts, the cards of what it asked before.
+func (d *Daemon) showLinkAsks(s *session.Session) {
+	d.links.asking.Lock()
+	defer d.links.asking.Unlock()
+	for _, ask := range d.links.get().Asks {
+		if ask.Session != s.ID() || ask.Allowed {
+			continue
+		}
+		card := d.linkCard(s.Info(), ask)
+		if s.ReplaceDetachedApproval(ask.ID, card) {
+			continue
+		}
+		if _, err := s.HoldDetachedApproval(card); err != nil {
+			d.log.Warn("agent links: the user is not asked", "session", s.ID(), "err", err)
+		}
+	}
+}
+
+// resumeLinks goes on with what the daemon before this one left: it sends what
+// the user had allowed, goes by the pairs taken back since, and drops what is of
+// a session no longer kept.
+func (d *Daemon) resumeLinks() {
+	for _, ask := range d.links.get().Asks {
+		switch {
+		case !d.storeSessions().HasRecord(ask.Session):
+			d.links.forget(ask.Session)
+		case ask.Allowed:
+			d.passHeld(ask)
+		}
+	}
+	d.settleLinks()
+}
+
+// answerLinkAsk settles the card r answers, of s. The user allows the session,
+// or by linkAllowAlways the two projects, or declines, with their reason.
+func (d *Daemon) answerLinkAsk(s sessionClearer, r *protocol.AnswerApproval) error {
+	allow, always := r.GetDecision() == protocol.DecisionAllow, r.GetOption() == linkAllowAlways
+	if !allow && r.GetDecision() != protocol.DecisionDeny {
+		return errors.New("a message to another project is allowed or declined in Mako")
+	}
+	if allow && !always && r.GetOption() != "" {
+		return fmt.Errorf("no such option %q", r.GetOption())
+	}
+	ask, err := d.settleLinkAsk(s, r.GetApprovalId(), allow, always)
+	if err != nil {
+		return err
+	}
+	if !allow {
+		text := "The user declined your messages to project " + ask.OtherName + "; they were not delivered. Do not send them another way."
+		if reason := strings.TrimSpace(r.GetMessage()); reason != "" {
+			text += "\nThe user says: " + reason
+		}
+		d.noteLinkAsk(ask, text)
+		return nil
+	}
+	d.passHeld(ask)
+	if always {
+		d.workspaceChanged()
+	}
+	return nil
+}
+
+// settleLinkAsk keeps the user's answer to the card id of s, and takes the card
+// away.
+func (d *Daemon) settleLinkAsk(s sessionClearer, id string, allow, always bool) (linkAsk, error) {
+	d.links.asking.Lock()
+	defer d.links.asking.Unlock()
+	ask, ok := d.links.ask(id)
+	if !ok || ask.Session != s.ID() {
+		return linkAsk{}, errLinkAskGone
+	}
+	if allow {
+		if err := d.allowLink(ask, always); err != nil {
+			return linkAsk{}, err // and asked still
+		}
+	}
+	if _, err := d.links.update(id, func(a *linkAsk) bool {
+		a.Allowed = allow
+		return allow
+	}); err != nil {
+		return linkAsk{}, err
+	}
+	s.ClearDetachedApproval(id)
+	return ask, nil
+}
+
+// sessionClearer is the session whose card is answered.
+type sessionClearer interface {
+	ID() string
+	ClearDetachedApproval(id string)
+}
+
+// allowLink keeps what the user allowed: the session of ask alone, or always.
+func (d *Daemon) allowLink(ask linkAsk, always bool) error {
+	if always {
+		key := workspace.MessageLink(ask.Project, ask.Other)
+		_, err := d.workspace.edit(&protocol.WorkspaceState{AgentLinks: map[string]*protocol.ElementMeta{
+			key: {AddedAt: &protocol.HLC{Logical: 1}},
+		}})
+		return err
+	}
+	grant := linkGrant{
+		Session: ask.Session, Project: ask.Project, Other: ask.Other,
+		Removed: removedAt(d.workspace.get(false).GetState(), workspace.MessageLink(ask.Project, ask.Other)),
+	}
+	return d.links.change(func(f *linksFile) error {
+		f.Grants = slices.DeleteFunc(f.Grants, func(g linkGrant) bool {
+			return g.Session == grant.Session && g.Project == grant.Project && g.Other == grant.Other
+		})
+		f.Grants = append(f.Grants, grant)
+		return nil
+	})
+}
+
+// passHeld sends on what ask held, now allowed, and tells the sender what
+// became of it. Waking a recipient takes a while, and the user's answer does
+// not wait for it. What a daemon that ends does not get to stays for the next.
+func (d *Daemon) passHeld(ask linkAsk) {
+	ctx := cmp.Or[context.Context](d.ctx, context.Background())
+	d.links.start(func() {
+		for _, msg := range ask.Messages {
+			err := d.passMessage(ctx, ask, msg)
+			if ctx.Err() != nil {
+				return
+			}
+			// The message is on disk before the request lets go of it.
+			if err == nil {
+				err = d.projectAgents.messages.flush()
+			}
+			found, kept := d.links.update(ask.ID, func(a *linkAsk) bool {
+				a.Messages = a.Messages[1:]
+				if err != nil {
+					a.Failed = append(slices.Clone(a.Failed), fmt.Sprintf("to %s: %v", msg.To, err))
+				} else {
+					a.Sent++
+				}
+				ask.Sent, ask.Failed = a.Sent, a.Failed
+				return true
+			})
+			if kept != nil {
+				d.log.Warn("agent links not saved", "err", kept)
+			}
+			if !found {
+				return // its session was deleted
+			}
+		}
+		text := "The user allowed your messages to project " + ask.OtherName + ", and they were sent."
+		if n := len(ask.Failed); n > 0 {
+			text = fmt.Sprintf("The user allowed your messages to project %s, but %d of %d were not sent:\n%s", ask.OtherName, n, n+ask.Sent, strings.Join(ask.Failed, "\n"))
+		}
+		d.noteLinkAsk(ask, text)
+		if _, err := d.links.update(ask.ID, func(*linkAsk) bool { return false }); err != nil {
+			d.log.Warn("agent links not saved", "err", err)
+		}
+	})
+}
+
+// passMessage sends msg of ask, if its session is where it asked from still.
+func (d *Daemon) passMessage(ctx context.Context, ask linkAsk, msg heldMessage) error {
+	info, ok := d.storeSessions().Info(ask.Session, nil)
+	if !ok || d.linkKey(d.projectScope(info)) != ask.Project {
+		return errors.New("you moved to another project since")
+	}
+	if err := d.sandboxReach(ask.Session, msg.To, true); err != nil {
+		return err
+	}
+	_, err := d.sendLocalAgentMessage(ctx, d.projectScope(info), ask.Session, msg.To, msg.Text)
+	return err
+}
+
+// noteLinkAsk leaves the session that asked Mako's note of what became of it. It
+// is about the session itself: a note names the one it is about, and what one of
+// another project is called may tell of its work.
+func (d *Daemon) noteLinkAsk(ask linkAsk, text string) {
+	info, ok := d.storeSessions().Info(ask.Session, nil)
+	if !ok {
+		return
+	}
+	if _, err := d.projectAgents.messages.note(ask.Session, ask.Session, text, d.projectScope(info)); err != nil {
+		d.log.Warn("agent note: not sent", "to", ask.Session, "err", err)
+	}
+}
+
+// settleLinks goes by the permissions as they are now, after the workspace
+// changed, here or on another node: what is held for a pair allowed since is
+// sent, and what waits in an inbox by one taken back is withdrawn.
+func (d *Daemon) settleLinks() {
+	st := d.workspace.get(false).GetState()
+	d.links.mu.Lock()
+	same := maps.EqualFunc(d.links.settled, st.GetAgentLinks(), func(a, b *protocol.ElementMeta) bool { return proto.Equal(a, b) })
+	d.links.settled = st.GetAgentLinks()
+	d.links.mu.Unlock()
+	if same {
+		return
+	}
+	for _, ask := range d.allowHeld(st) {
+		d.passHeld(ask)
+	}
+	if slices.ContainsFunc(d.links.get().Grants, func(g linkGrant) bool { return !grantHolds(st, g) }) {
+		if err := d.links.change(func(f *linksFile) error {
+			f.Grants = slices.DeleteFunc(f.Grants, func(g linkGrant) bool { return !grantHolds(st, g) })
+			return nil
+		}); err != nil {
+			d.log.Warn("agent links not saved", "err", err)
+		}
+	}
+	if err := d.projectAgents.messages.takeBack(); err != nil {
+		d.log.Warn("agent messages not withdrawn", "err", err)
+	}
+}
+
+// allowHeld settles the cards st's pairs allow, and returns what they held.
+func (d *Daemon) allowHeld(st *protocol.WorkspaceState) (allowed []linkAsk) {
+	d.links.asking.Lock()
+	defer d.links.asking.Unlock()
+	for _, ask := range d.links.get().Asks {
+		if ask.Allowed || !workspace.MayMessage(st, ask.Project, ask.Other) {
+			continue
+		}
+		if _, err := d.links.update(ask.ID, func(a *linkAsk) bool {
+			a.Allowed = true
+			return true
+		}); err != nil {
+			d.log.Warn("agent links not saved", "err", err)
+			continue
+		}
+		if s, live := d.sessions.get(ask.Session); live {
+			s.ClearDetachedApproval(ask.ID)
+		}
+		allowed = append(allowed, ask)
+	}
+	return allowed
+}
+
+// messageLinkHolds reports whether what a message went by was not taken back
+// since.
+func (d *Daemon) messageLinkHolds(l messageLink) bool {
+	return !removedAt(d.workspace.get(false).GetState(), l.Key).After(l.Removed, l.Key)
+}
+
+// otherProjects are this node's projects but peer's own, in self, with their
+// agents that take messages. A sandboxed agent, which writes to none of them,
+// is told of none.
+func (d *Daemon) otherProjects(peer *agentPeer, self string) []otherProject {
+	if d.sandboxed(peer.id) {
+		return nil
+	}
+	byScope := map[string]*otherProject{}
+	for _, info := range d.listSessions() {
+		scope := d.projectScope(info)
+		if scope == self || !isAgent(info) || d.isLocalSSHSession(info.GetId()) || !d.canReceiveAgentMessage(info) {
+			continue
+		}
+		p := byScope[scope]
+		if p == nil {
+			p = &otherProject{Name: d.projectName(info), Allowed: true}
+			byScope[scope] = p
+		}
+		p.Allowed = p.Allowed && d.mayMessage(self, peer.id, info)
+		p.Agents = append(p.Agents, otherAgent{ID: info.GetId(), Agent: info.GetAgent(), Name: d.givenName(info.GetId()), Messaging: true})
+	}
+	out := make([]otherProject, 0, len(byScope))
+	for _, p := range byScope {
+		out = append(out, *p)
+	}
+	slices.SortFunc(out, func(a, b otherProject) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Agents[0].ID, b.Agents[0].ID))
+	})
+	return out
+}

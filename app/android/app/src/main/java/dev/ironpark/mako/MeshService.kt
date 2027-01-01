@@ -19,6 +19,7 @@ import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.ui.label
 import dev.ironpark.mako.ui.plans
 import dev.ironpark.mako.ui.wantsSecret
+import dev.ironpark.mako.ui.writesElsewhere
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -217,6 +218,7 @@ class MeshService : Service() {
         val secret = s.wantsSecret()
         val text = when {
             secret -> getString(R.string.notice_secret_text, s.approval.detail)
+            s.writesElsewhere() -> getString(R.string.project_message_title, s.approval.detail)
             else -> questions.firstOrNull()?.question ?: s.approval.detail
         }
         val notice = NotificationCompat.Builder(this, AGENTS)
@@ -226,6 +228,7 @@ class MeshService : Service() {
                     secret -> getString(R.string.notice_secret, who)
                     questions.isNotEmpty() -> getString(R.string.notice_question, who)
                     s.plans() -> getString(R.string.notice_plan, who)
+                    s.writesElsewhere() -> getString(R.string.notice_project_message, who)
                     else -> getString(R.string.notice_approval, who, s.approval.tool)
                 }
             )
@@ -316,7 +319,7 @@ class MeshService : Service() {
          */
         internal fun noticeDecisions(s: SessionInfo): List<String> = when {
             !s.hasApproval() || s.approval.questionsCount > 0 || s.plans() -> emptyList()
-            s.wantsSecret() || s.approval.risk() != null -> listOf("deny")
+            s.wantsSecret() || s.writesElsewhere() || s.approval.risk() != null -> listOf("deny")
             else -> listOf("allow", "deny")
         }
 

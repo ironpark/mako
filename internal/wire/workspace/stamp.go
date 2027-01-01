@@ -64,7 +64,7 @@ func Stamp(delta *protocol.WorkspaceState, clock *crdt.Clock, physNow int64) crd
 			s.str(l.Icon, l.Color)
 		}
 	}
-	s.set(delta.GetPinnedProjects(), delta.GetPinnedSessions(), delta.GetArchivedProjects(), delta.GetArchivedSessions())
+	s.set(delta.GetPinnedProjects(), delta.GetPinnedSessions(), delta.GetArchivedProjects(), delta.GetArchivedSessions(), delta.GetAgentLinks())
 	for _, layouts := range []map[string]*protocol.LayoutEntry{delta.GetLayouts(), delta.GetWindowLayouts()} {
 		for _, l := range layouts {
 			if l != nil {
@@ -176,6 +176,7 @@ func eachClock(st *protocol.WorkspaceState, fn func(*protocol.HLC)) {
 	setClocks(st.GetPinnedSessions(), fn)
 	setClocks(st.GetArchivedProjects(), fn)
 	setClocks(st.GetArchivedSessions(), fn)
+	setClocks(st.GetAgentLinks(), fn)
 	for _, l := range st.GetLayouts() {
 		visit(fn, l.GetClock())
 	}

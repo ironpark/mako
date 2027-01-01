@@ -317,6 +317,7 @@ private fun MessageRow(m: AgentMessage, label: (String) -> String, self: String,
     val state = when (m.state) {
         "acknowledged", "delivered" -> null
         "removed" -> stringResource(R.string.message_removed)
+        "withdrawn" -> stringResource(R.string.message_withdrawn)
         else -> stringResource(R.string.message_pending)
     }
     val container = when {

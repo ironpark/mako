@@ -229,6 +229,7 @@
     <string name="mako_note_about">%1$s에 대한 Mako 알림</string>
     <string name="message_pending">전달 대기</string>
     <string name="message_removed">수신자 삭제됨</string>
+    <string name="message_withdrawn">취소됨</string>
     <string name="pending_messages">메시지 %1$d개 대기</string>
     <string name="this_session">이 세션</string>
     <string name="new_file">새 파일</string>
@@ -253,6 +254,7 @@
         <item quantity="other">외 질문 %1$d개</item>
     </plurals>
     <string name="notice_plan">%1$s의 플랜</string>
+    <string name="notice_project_message">%1$s: 다른 프로젝트로 메시지 전송 승인 요청</string>
     <string name="plan_ready">이 플랜대로 진행할까요?</string>
     <string name="review">검토</string>
     <string name="plan_auto">예, 자동 모드로</string>
@@ -261,6 +263,10 @@
     <string name="keep_planning">계속 계획</string>
     <string name="plan_change_hint">플랜에서 바꿀 점을 알려주세요</string>
     <string name="deny_reason_hint">대신 할 일을 에이전트에게 알려주세요</string>
+    <string name="project_message_title">이 에이전트가 %1$s 프로젝트에 메시지를 보내게 할까요?</string>
+    <string name="project_message_to">받는 에이전트: %1$s</string>
+    <string name="project_message_note">그쪽 에이전트가 답장할 수 있습니다. 이 에이전트가 그들을 읽거나 지켜보거나 멈출 수는 없습니다. ‘항상’을 고르면 모든 컴퓨터에서 두 프로젝트의 모든 에이전트가 서로 메시지를 보낼 수 있습니다.</string>
+    <string name="allow_session">이 세션만</string>
     <string name="always_allow">%1$s 항상 허용</string>
     <string name="allow_accept_edits">허용하고 이후 수정 자동 승인</string>
     <string name="allow_auto">허용하고 자동 모드로 전환</string>

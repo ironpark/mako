@@ -125,6 +125,7 @@ type Daemon struct {
 	turns          turnCheckpoints    // whether each session's turn has its checkpoint; see checkpoints.go
 	layouts        windowLayouts      // the window layouts' changes staged here, and what is node-local of them; see layouts.go
 	clientActions  clientRegistry     // connected UI clients and opt-in remote actions; see client_actions.go
+	links          agentLinks         // the projects whose agents may message each other; see project_links.go
 	metaPromptAsks metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
 	secretAsks     secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
 	secrets        sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
@@ -346,6 +347,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	d.workspace.isSSHSession = d.isLocalSSHSession
 	d.projectAgents.messages.isSSHSession = d.isLocalSSHSession
 	d.projectAgents.messages.started = d.startedAgent
+	d.projectAgents.messages.linkHolds = d.messageLinkHolds
 	return d
 }
 
@@ -570,6 +572,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	d.projectAgents.messages.start(ctx)
+	if err := d.keptLoaded(d.links.load(dir)); err != nil {
+		return err
+	}
 	defer func() {
 		if err := d.projectAgents.messages.close(); err != nil {
 			d.log.Warn("agent messages flush failed", "err", err)
@@ -625,6 +630,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
+	defer func() {
+		cancel()
+		d.links.closeAndWait()
+	}()
+	d.resumeLinks()
 	d.cleanLegacyInstalls()
 	pluginsDone := d.startPlugins(ctx, dir)
 	d.startCustomActions(ctx)

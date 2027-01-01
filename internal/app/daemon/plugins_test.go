@@ -1518,7 +1518,7 @@ func TestSpaceScopeFastPathsAndAgentCLISpaceParity(t *testing.T) {
 		delete(d.projectAgents.peers, lead.ID())
 		d.projectAgents.mu.Unlock()
 	})
-	rawOut, err := d.listProjectAgents(leadPeer)
+	rawOut, err := d.listProjectAgents(leadPeer, listAgentsArgs{})
 	if err != nil {
 		t.Fatalf("listProjectAgents: %v", err)
 	}

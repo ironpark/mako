@@ -231,6 +231,7 @@
     <string name="mako_note_about">Mako-Hinweis zu %1$s</string>
     <string name="message_pending">Noch nicht empfangen</string>
     <string name="message_removed">Empfänger entfernt</string>
+    <string name="message_withdrawn">Zurückgezogen</string>
     <string name="pending_messages">%1$d ausstehend</string>
     <string name="this_session">Diese Sitzung</string>
     <string name="new_file">Neue Datei</string>
@@ -256,6 +257,7 @@
         <item quantity="other">und %1$d weitere Fragen</item>
     </plurals>
     <string name="notice_plan">%1$s hat einen Plan</string>
+    <string name="notice_project_message">%1$s möchte einem anderen Projekt schreiben</string>
     <string name="plan_ready">Plan jetzt umsetzen?</string>
     <string name="review">Prüfen</string>
     <string name="plan_auto">Ja, im Auto-Modus</string>
@@ -264,6 +266,10 @@
     <string name="keep_planning">Weiter planen</string>
     <string name="plan_change_hint">Sag dem Agenten, was er ändern soll</string>
     <string name="deny_reason_hint">Sag dem Agenten, was er stattdessen tun soll</string>
+    <string name="project_message_title">Darf dieser Agent dem Projekt %1$s schreiben?</string>
+    <string name="project_message_to">An %1$s</string>
+    <string name="project_message_note">Die Agenten dort können antworten. Er kann sie weder lesen noch beobachten oder stoppen. „Immer“ lässt alle Agenten beider Projekte einander schreiben, auf allen deinen Computern.</string>
+    <string name="allow_session">Diese Sitzung</string>
     <string name="always_allow">%1$s immer erlauben</string>
     <string name="allow_accept_edits">Erlauben und Änderungen ab jetzt annehmen</string>
     <string name="allow_auto">Erlauben und in den Auto-Modus wechseln</string>

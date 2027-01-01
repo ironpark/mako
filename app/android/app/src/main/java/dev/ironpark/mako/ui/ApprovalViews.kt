@@ -236,6 +236,48 @@ internal fun ApprovalCard(
     }
 }
 
+/** A message an agent wrote to one of another project: to whom, and what. */
+internal data class HeldMessage(val to: String, val text: String)
+
+/** The messages an approval holds for another project, in order. */
+internal fun Approval.heldMessages(): List<HeldMessage> = runCatching {
+    val all = JSONObject(input).getJSONArray("messages")
+    List(all.length()) { i -> all.getJSONObject(i).let { HeldMessage(it.optString("name").ifEmpty { it.optString("to") }, it.optString("text")) } }
+}.getOrDefault(emptyList())
+
+/**
+ * ProjectMessageCard is what an agent wrote to those of another project,
+ * which Mako holds until you allow it: for that agent, or for every agent of
+ * the two projects from then on.
+ */
+@Composable
+internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, option: String, message: String) -> Unit) {
+    val a = s.approval
+    val held = remember(a.input) { a.heldMessages() }
+    // Not by the approval's ID, which is another with each message that joins it.
+    var why by rememberSaveable(s.id, a.detail) { mutableStateOf("") }
+    WaitCard(s, stringResource(R.string.project_message_title, a.detail), onTerminal = null) {
+        Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (m in held) Column(Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.project_message_to, m.to), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.text, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Text(
+            stringResource(R.string.project_message_note), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        MakoField(
+            why, { why = it }, stringResource(R.string.deny_reason_hint), Modifier.padding(top = 8.dp), ground = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MakoButton(stringResource(R.string.deny), { onAnswer("deny", "", why.trim()) }, weight = Weight.Tonal)
+            for (o in a.optionsList) MakoButton(stringResource(R.string.always), { onAnswer("allow", o.id, "") }, weight = Weight.Tonal)
+            MakoButton(stringResource(R.string.allow_session), { onAnswer("allow", "", "") }, Modifier.weight(1f))
+        }
+    }
+}
+
 /**
  * PlanCard is a plan an agent puts to you, in brief: its first steps, to
  * approve into the first of the ways the agent offers to carry it out, or to

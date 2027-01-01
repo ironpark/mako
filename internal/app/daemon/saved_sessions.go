@@ -846,6 +846,7 @@ func (d *Daemon) startSessionWithLease(ctx context.Context, lease *sessionstore.
 
 func (d *Daemon) wireLiveSession(s *session.Session, rec *sessionstore.Record) chan struct{} {
 	d.sessions.add(s)
+	d.showLinkAsks(s)
 	if peer := d.projectAgents.activate(s); peer != nil {
 		go d.deliverAgentMessages(peer)
 	}
@@ -1390,6 +1391,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)
 	d.forgetHost(id)
+	d.links.forget(id)
 	if err := d.projectAgents.messages.remove(id); err != nil {
 		d.log.Warn("agent inbox could not be removed", "session", id, "err", err)
 	}

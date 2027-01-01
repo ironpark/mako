@@ -51,7 +51,7 @@ func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 		r := a.remoteAgent("project:product", "web-agent")
 		return r != nil && r.GetAgentMessaging() && b.remoteAgent("project:product", "server-agent") != nil
 	})
-	listed, err := a.listProjectAgents(server)
+	listed, err := a.listProjectAgents(server, listAgentsArgs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 		if b.remoteAgent("project:product", parent.ID()) == nil {
 			return false
 		}
-		listed, err := a.listProjectAgents(parentPeer)
+		listed, err := a.listProjectAgents(parentPeer, listAgentsArgs{})
 		if err != nil {
 			return false
 		}
@@ -560,7 +560,7 @@ func TestSpawnAndCommunicateAcrossNodesInRepoClones(t *testing.T) {
 		if b.remoteAgent(scope, parent.ID()) == nil {
 			return false
 		}
-		listed, err := a.listProjectAgents(parentPeer)
+		listed, err := a.listProjectAgents(parentPeer, listAgentsArgs{})
 		if err != nil {
 			return false
 		}
@@ -802,9 +802,11 @@ func TestSendMessageDoesNotWakeIneligibleAgents(t *testing.T) {
 	d.agentFile.mu.Lock()
 	d.agentFile.read = false
 	d.agentFile.mu.Unlock()
+	elsewhere := t.TempDir()
 	for _, req := range []*protocol.OpenSession{
-		{Agent: "claude", Project: t.TempDir()},
+		{Agent: "claude", Project: elsewhere},
 		{Agent: "claude", Project: sender.Info().GetProject(), Profile: "isolated"},
+		{Agent: "claude", Project: elsewhere, Profile: "isolated"},
 	} {
 		target, err := d.openSession(t.Context(), req)
 		if err != nil {
@@ -815,8 +817,11 @@ func TestSendMessageDoesNotWakeIneligibleAgents(t *testing.T) {
 		if _, err := d.sleepSession(target.ID()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.sendAgentMessage(t.Context(), d.projectAgents.peer(sender.ID()), target.ID(), "foreign"); err != errNotInProject {
-			t.Fatalf("foreign send: %v", err)
+		// One of another project that takes messages is for the user to allow.
+		held := req.GetProject() == elsewhere && req.GetProfile() == ""
+		msg, err := d.sendAgentMessage(t.Context(), d.projectAgents.peer(sender.ID()), target.ID(), "foreign")
+		if held && (err != nil || msg.State != messageHeld) || !held && err != errNotInProject {
+			t.Fatalf("foreign send: %+v, %v", msg, err)
 		}
 		if _, live := d.sessions.get(target.ID()); live {
 			t.Fatalf("woke ineligible agent %v", req)

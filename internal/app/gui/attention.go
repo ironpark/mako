@@ -302,6 +302,8 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		body = cmp.Or(s.GetAuthError().GetSummary(), T("Provider authentication failed"))
 	case s.GetApproval().GetKind() == protocol.ToolSecret:
 		body = Tf("Asks for a secret: %s", readSecretRequest(s.GetApproval()).Name)
+	case s.GetApproval().GetKind() == protocol.ToolProjectMessage:
+		body = Tf("Asks to message project %s", s.GetApproval().GetDetail())
 	case s.GetApproval() != nil:
 		body = Tf("Asks to run %s", strings.TrimSpace(s.GetApproval().GetTool()+" "+s.GetApproval().GetDetail()))
 	case usesProgramStatus(s):
@@ -566,6 +568,10 @@ func (m *model) answerSelected(decision string) {
 		if r := readMetaPromptRequest(a); r.validate() == nil {
 			m.saveMetaPromptApproval(id, a)
 		}
+		return
+	}
+	if a.GetKind() == protocol.ToolProjectMessage && decision == protocol.DecisionAllow && !signal.Untrack(func() bool { return m.chatOn(id) }) {
+		m.reviewProjectMessage(id) // the bar over a terminal does not say what goes
 		return
 	}
 	m.decide(id, a, decision)()

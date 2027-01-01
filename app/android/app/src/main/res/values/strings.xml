@@ -233,6 +233,7 @@
     <string name="mako_note_about">Mako note about %1$s</string>
     <string name="message_pending">Not yet received</string>
     <string name="message_removed">Recipient removed</string>
+    <string name="message_withdrawn">Withdrawn</string>
     <string name="pending_messages">%1$d pending</string>
     <string name="this_session">This session</string>
     <string name="new_file">New file</string>
@@ -258,6 +259,7 @@
         <item quantity="other">and %1$d more questions</item>
     </plurals>
     <string name="notice_plan">%1$s has a plan</string>
+    <string name="notice_project_message">%1$s wants to message another project</string>
     <string name="plan_ready">Ready to carry out the plan?</string>
     <string name="review">Review</string>
     <string name="plan_auto">Yes, in auto mode</string>
@@ -266,6 +268,10 @@
     <string name="keep_planning">Keep planning</string>
     <string name="plan_change_hint">Tell the agent what to change</string>
     <string name="deny_reason_hint">Tell the agent what to do instead</string>
+    <string name="project_message_title">Let this agent message project %1$s?</string>
+    <string name="project_message_to">To %1$s</string>
+    <string name="project_message_note">The agents there can answer it. It cannot read, watch or stop them. Always lets every agent of the two projects message each other, on all your computers.</string>
+    <string name="allow_session">This session</string>
     <string name="always_allow">Always allow %1$s</string>
     <string name="allow_accept_edits">Allow, and accept edits from now on</string>
     <string name="allow_auto">Allow, and switch to auto mode</string>

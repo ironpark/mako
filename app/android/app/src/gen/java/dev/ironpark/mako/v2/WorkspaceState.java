@@ -1166,6 +1166,123 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
     return internalGetMutableArchivedSessions();
   }
 
+  public static final int AGENT_LINKS_FIELD_NUMBER = 14;
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, dev.ironpark.mako.v2.ElementMeta> agentLinks_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetAgentLinks() {
+    return agentLinks_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetMutableAgentLinks() {
+    if (!agentLinks_.isMutable()) {
+      agentLinks_ = agentLinks_.mutableCopy();
+    }
+    return agentLinks_;
+  }
+  @java.lang.Override
+
+  public int getAgentLinksCount() {
+    return internalGetAgentLinks().size();
+  }
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsAgentLinks(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetAgentLinks().containsKey(key);
+  }
+  /**
+   * Use {@link #getAgentLinksMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getAgentLinks() {
+    return getAgentLinksMap();
+  }
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getAgentLinksMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetAgentLinks());
+  }
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getAgentLinksOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetAgentLinks();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  @java.lang.Override
+
+  public dev.ironpark.mako.v2.ElementMeta getAgentLinksOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetAgentLinks();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  private java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getMutableAgentLinksMap() {
+    return internalGetMutableAgentLinks();
+  }
+
   public static dev.ironpark.mako.v2.WorkspaceState parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2610,6 +2727,148 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
       return this;
     }
 
+    @java.lang.Override
+
+    public int getAgentLinksCount() {
+      return instance.getAgentLinksMap().size();
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsAgentLinks(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getAgentLinksMap().containsKey(key);
+    }
+
+    public Builder clearAgentLinks() {
+      copyOnWrite();
+      instance.getMutableAgentLinksMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+
+    public Builder removeAgentLinks(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableAgentLinksMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getAgentLinksMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getAgentLinks() {
+      return getAgentLinksMap();
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getAgentLinksMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getAgentLinksMap());
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getAgentLinksOrDefault(
+        java.lang.String key,
+        /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getAgentLinksMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    @java.lang.Override
+
+    public dev.ironpark.mako.v2.ElementMeta getAgentLinksOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getAgentLinksMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    public Builder putAgentLinks(
+        java.lang.String key,
+        dev.ironpark.mako.v2.ElementMeta value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableAgentLinksMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The pairs of projects whose agents the user lets message each other for
+     * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+     */
+    public Builder putAllAgentLinks(
+        java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> values) {
+      copyOnWrite();
+      instance.getMutableAgentLinksMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.WorkspaceState)
   }
   @java.lang.Override
@@ -2699,10 +2958,17 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
                 "",
                 com.google.protobuf.WireFormat.FieldType.MESSAGE,
                 dev.ironpark.mako.v2.ElementMeta.getDefaultInstance()),
+            "agentLinks_",
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, dev.ironpark.mako.v2.ElementMeta>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.MESSAGE,
+                dev.ironpark.mako.v2.ElementMeta.getDefaultInstance()),
           };
           java.lang.String info =
-              "\u0000\f\u0000\u0001\u0002\r\f\n\u0000\u0000\u0002\u1009\u0000\u00032\u00042\u0005" +
-              "2\u00062\u00072\b2\t2\n\u1009\u0001\u000b2\f2\r2";
+              "\u0000\r\u0000\u0001\u0002\u000e\r\u000b\u0000\u0000\u0002\u1009\u0000\u00032\u0004" +
+              "2\u00052\u00062\u00072\b2\t2\n\u1009\u0001\u000b2\f2\r2\u000e2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

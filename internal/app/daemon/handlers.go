@@ -183,6 +183,12 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 		}
 		return d.metaPromptAsks.answer(r.GetApprovalId(), metaPromptAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
+	if d.links.owns(r.GetApprovalId()) {
+		if external {
+			return fmt.Errorf("messages between projects are allowed in Mako")
+		}
+		return d.answerLinkAsk(s, r)
+	}
 	// A secret is given in a Mako window, sealed to the request's key; a
 	// front-end that cannot seal it may still decline it.
 	if d.secretAsks.owns(r.GetApprovalId()) {
@@ -229,6 +235,9 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 // change's say the session whose agent asked, "" for none.
 func (d *Daemon) approvalSession(id string) (string, bool) {
 	if sid, ok := d.metaPromptAsks.sessionOf(id); ok {
+		return sid, true
+	}
+	if sid, ok := d.links.sessionOf(id); ok {
 		return sid, true
 	}
 	if sid, ok := d.layouts.sessionOf(id); ok {

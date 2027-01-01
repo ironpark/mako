@@ -237,8 +237,8 @@ func buildAgentToolRegistry() []agentToolSpec {
 				dynamicDesc: true,
 				descFn:      func(snap agentMCPSnapshot) string { return snap.listAgentsDesc },
 			},
-			func(_ context.Context, d *Daemon, peer *agentPeer, _ struct{}) (listAgentsResult, error) {
-				return d.listProjectAgents(peer)
+			func(_ context.Context, d *Daemon, peer *agentPeer, in listAgentsArgs) (listAgentsResult, error) {
+				return d.listProjectAgents(peer, in)
 			},
 		),
 		makeAgentTool("agents", "profiles", "list_agent_profiles",
@@ -317,7 +317,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 			"Send a message to another agent session in this project (local or remote node).",
 			toolSpecOpts{
 				notes: "Do not write your own session name in the text: Mako shows the recipient your current one, and a typed name goes stale when the session is renamed.",
-				desc:  "Send a message to another agent in this project, on this node or another. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards. Do not write your own session name in the text: Mako shows the recipient your current one, and a typed name goes stale when the session is renamed.",
+				desc:  "Send a message to another agent in this project, on this node or another, or to one of another project on this node (list_agents with other_projects). The first message to another project returns state \"pending_approval\": Mako holds it, asks the user, and tells you what they answered once your turn ends. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards. Do not write your own session name in the text: Mako shows the recipient your current one, and a typed name goes stale when the session is renamed.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in sendMessageArgs) (agentMessage, error) {
 				return d.mcpSendMessage(ctx, peer, in)

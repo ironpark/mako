@@ -190,7 +190,7 @@ func TestAProjectsAgentsLeaveOutItsShells(t *testing.T) {
 			t.Fatal("the monitor lists a shell")
 		}
 	}
-	list, err := d.listProjectAgents(d.projectAgents.peer(parent.ID()))
+	list, err := d.listProjectAgents(d.projectAgents.peer(parent.ID()), listAgentsArgs{})
 	if err != nil {
 		t.Fatal(err)
 	}

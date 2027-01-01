@@ -506,6 +506,14 @@ it out of `archived_sessions`, and puts it back if it is reopened. An
 archived project shows again while it has a session that is not archived. A daemon from before drops both from
 an edit, so a front-end archives nothing with one.
 
+**Agent links.** `agent_links` holds the pairs of projects whose agents the
+user lets message each other for good, keyed `message`, NUL, the one project,
+NUL and the other, the lesser first (revision 114). A project is its scope as
+`SessionInfo.agent_scope` has it, or `folder:<node_id>:<path>` for a folder of
+one node. A daemon adds a pair as the user answers a card. A front-end's edit
+only takes one back, with `removed_at`: whatever else it says of
+`agent_links` is dropped. A front-end leaves keys of another form alone.
+
 **Edits.** Only a daemon stamps: a front-end sends `workspace` with a delta
 in `state`, a `WorkspaceState` holding only what it changed, and the daemon
 stamps every clock in it with one tick of its own clock, whatever the
@@ -778,6 +786,15 @@ auto-trusted via `repotrust`), refusing existing names or built-ins unless
 The daemon asks only while a front-end watches approvals, here or on a peer,
 and validates front matter, static AST, and QuickJS syntax before holding the
 approval.
+
+An agent's messages to another project (kind `project_message`, revision 114)
+have the project's name as `detail`, and as `input` `{"project",
+"from_project", "messages": [{"to", "name", "text"}]}`, each text whole.
+`allow` lets the session write to that project, and `allow` with the option
+`always` the agents of both projects to each other; `deny` takes a `message`.
+`terminal` is refused. The approval gets another `id` with each message that
+joins it, so that an answer is to what the user was shown. An external
+front-end does not answer it.
 
 A secret an agent asks for (kind `secret`, revision 62) is answered with
 the secret sealed to the request; see [Secrets](#secrets).
