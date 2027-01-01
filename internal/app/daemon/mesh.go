@@ -389,9 +389,6 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	} else {
 		d.access.refile(p)
 	}
-	if !p.Trusts || !p.TrustedBy {
-		d.stateSenders.drop(p.ID.String())
-	}
 	if !p.TrustedBy && d.remote.drop(id) {
 		dropped = true
 	}
@@ -765,6 +762,8 @@ type peerStateItem struct {
 }
 
 type peerStateWorker struct {
+	peer p2p.Peer // as it stood when a state for it was last queued; under stateSenders.mu
+
 	mu      sync.Mutex
 	pending *peerStateItem
 	notify  chan struct{}
@@ -793,6 +792,16 @@ func statePayload(p p2p.Peer, round *meshstate.Round, part meshroute.Part) *mesh
 	}
 }
 
+// demoted reports whether a peer that stood as was lost some of its standing
+// since: what it was to be sent then may be more than it may have now.
+func demoted(was, now p2p.Peer) bool {
+	return was.Trusts && !now.Trusts || was.TrustedBy && !now.TrustedBy
+}
+
+// enqueue has st sent to p next, in place of what waits. What is on its way
+// goes on, unless p was demoted: hosts introduce themselves several times as
+// they link, and a send started over each time would leave the peer waiting on
+// the streams given up.
 func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, st *meshstate.State, defaultSend func(context.Context, p2p.Peer, *meshstate.State)) {
 	id := p.ID.String()
 	if st == nil {
@@ -815,6 +824,10 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, st *meshstate.St
 		sendFn = defaultSend
 	}
 	w := s.workers[id]
+	if w != nil && demoted(w.peer, p) {
+		w.cancel()
+		w = nil
+	}
 	if w == nil {
 		wctx, cancel := context.WithCancel(ctx)
 		w = &peerStateWorker{
@@ -825,6 +838,7 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, st *meshstate.St
 		s.wg.Add(1)
 		go s.runWorker(wctx, w, sendFn)
 	}
+	w.peer = p
 	w.mu.Lock()
 	w.pending = &peerStateItem{peer: p, st: st}
 	w.mu.Unlock()
@@ -943,7 +957,7 @@ func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, st *meshstate
 		return
 	}
 	cur, ok := d.p2p.Peer(p.ID.String())
-	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
+	if !ok || demoted(p, cur) {
 		return
 	}
 	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, st); err != nil && ctx.Err() == nil {

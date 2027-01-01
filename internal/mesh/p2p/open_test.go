@@ -26,7 +26,6 @@ func fakeControl(t *testing.T, h *Host, pid PeerID, conn net.Conn) *ctrlSession 
 		pongCh:      make(chan struct{}, 1),
 		stateNotify: make(chan struct{}, 1),
 		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
-		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
 		closed:      make(chan struct{}),
 	}
 	h.ctrlMu.Lock()

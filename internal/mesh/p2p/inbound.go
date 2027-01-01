@@ -327,13 +327,11 @@ func (h *Host) takeStateConn(conn net.Conn, remote PeerID, sess *ctrlSession, hd
 	resetAndClose := func() { resetConn(conn) }
 	// Bound concurrent inbound state streams per peer session separately from
 	// handlerSem so portState traffic cannot starve frameAccessReq.
-	select {
-	case sess.stateSem <- struct{}{}:
-		defer func() { <-sess.stateSem }()
-	default:
+	if !sess.stateSlots.take(conn, hdr == nil) {
 		resetAndClose()
 		return 0, false
 	}
+	defer sess.stateSlots.free(conn)
 	if h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
 		return 0, false
@@ -409,6 +407,9 @@ func (h *Host) takeStateConn(conn net.Conn, remote PeerID, sess *ctrlSession, hd
 	if hdr == nil {
 		hdr = make([]byte, stateHeader)
 		if _, err := io.ReadFull(conn, hdr); err != nil {
+			return 0, false
+		}
+		if !sess.stateSlots.heard(conn) {
 			return 0, false
 		}
 	}

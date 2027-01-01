@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"image"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -48,10 +49,19 @@ func imageRefs(text, project string) []string {
 	return out
 }
 
-// thumbBox is the box a thumbnail fits in.
+// thumbW and thumbH are the box a message's thumbnail fits in.
 const (
 	thumbW = 240
 	thumbH = 180
+)
+
+// A draft's thumbnails are smaller, for the row of them to leave the
+// conversation its room. Each keeps a cell of draftThumbMin at least, as a
+// very wide or tall image is too thin to hold the button that takes it off.
+const (
+	draftThumbW   = 160
+	draftThumbH   = 72
+	draftThumbMin = 44
 )
 
 // thumbBox is the box a thumbnail is read for: a screen of twice the pixels.
@@ -65,14 +75,43 @@ func chatImageKey(node, path string) string { return node + "\x00" + path }
 // shows it as a thumbnail. One that cannot be read shows its name, or
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
-	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil, ggui.Size{})
+	return chatThumb(m, node, path, thumbLook{
+		named: named,
+		show:  func(v mdview.Image) { m.showChatImage(node, path, v) },
+		box:   ggui.Sz(thumbW, thumbH),
+	})
 }
 
-// chatThumb is chatImage opened by show, with what over puts on the picture
-// when it is not nil. marked, when not nil, is what is drawn on the image,
-// which a copy of it has too. size is the image's where it is known before
-// the image is read, which holds its place until then.
-func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage, size ggui.Size) ggui.Widget {
+// thumbLook is how chatThumb shows an image, and what a click on it does.
+type thumbLook struct {
+	named bool // shows nothing when it cannot be read
+	show  func(mdview.Image)
+	// over, when not nil, puts something on the picture itself.
+	over func(mdview.Image, ggui.Widget) ggui.Widget
+	// tag, when not nil, sits in the bottom-left corner of the padded cell.
+	tag func(mdview.Image) ggui.Widget
+	// wrap, when not nil, wraps the interactive thumbnail (e.g. for a tooltip).
+	wrap func(mdview.Image, ggui.Widget) ggui.Widget
+	// marked, when not nil, is what is drawn on the image, which a copy of
+	// it has too.
+	marked *markedImage
+	// size is the image's where it is known before the image is read, which
+	// holds its place until then.
+	size ggui.Size
+	box  ggui.Size // what the picture fits in
+	min  float64   // the least width and height it takes, centered in them
+}
+
+// cell is w, a picture shown at size, in the room it takes.
+func (l thumbLook) cell(w ggui.Widget, size ggui.Size) ggui.Widget {
+	if size.W >= l.min && size.H >= l.min {
+		return w
+	}
+	return widget.Box(widget.Center(w)).Size(max(size.W, l.min), max(size.H, l.min))
+}
+
+// chatThumb is chatImage as look says.
+func chatThumb(m *model, node, path string, look thumbLook) ggui.Widget {
 	key := chatImageKey(node, path)
 	if isSVG(path) {
 		key += "\x00" + svgThemeKey(m.svgDrawOptions())
@@ -81,40 +120,49 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 		fetchImage(m, node, path, thumbBox, done)
 	})
 	name := baseName(path)
-	open := func() { show(signal.Peek(img)) }
+	open := func() { look.show(signal.Peek(img)) }
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {
-		case v.Loading && size.W > 0 && size.H > 0:
-			held := thumbSize(size)
-			w = widget.Box(widget.Center(ui.Spinner())).Size(held.W, held.H)
+		case v.Loading && look.size.W > 0 && look.size.H > 0:
+			held := thumbSize(look.size, look.box)
+			w = widget.Box(widget.Center(ui.Spinner())).Size(max(held.W, look.min), max(held.H, look.min))
 		case v.Loading:
 			w = widget.Box(ui.Spinner()).Size(64, 64)
-		case !v.Ready() && named:
+		case !v.Ready() && look.named:
 			return widget.EmptyBox()
 		case !v.Ready():
-			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
+			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(look.box.W)
 		default:
 			// Size, not the pixels: an SVG's are drawn at twice it.
-			shown := thumbSize(v.Size)
+			shown := thumbSize(v.Size, look.box)
 			w = mdview.RenderMedia(v, name, shown.W, shown.H)
-			if over != nil {
-				w = over(v, w)
+			if look.over != nil {
+				w = look.over(v, w)
+			}
+			w = look.cell(w, shown)
+			if look.tag != nil {
+				if tag := look.tag(v); tag != nil {
+					w = surface.Widget(&taggedCell{child: w, tag: tag})
+				}
 			}
 		}
-		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
-		if m == nil || path == "" {
-			return thumb
+		var thumb ggui.Widget = widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
+		if m != nil && path != "" {
+			thumb = ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
+				return m.imageMenu(node, path, open, look.marked)
+			})
 		}
-		return ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
-			return m.imageMenu(node, path, open, marked)
-		})
+		if look.wrap != nil {
+			thumb = look.wrap(v, thumb)
+		}
+		return thumb
 	})
 }
 
-// thumbSize is how large the thumbnail of an image of size shows.
-func thumbSize(size ggui.Size) ggui.Size {
-	scale := min(1, thumbW/max(size.W, 1), thumbH/max(size.H, 1))
+// thumbSize is how large the thumbnail of an image of size shows in box.
+func thumbSize(size, box ggui.Size) ggui.Size {
+	scale := min(1, box.W/max(size.W, 1), box.H/max(size.H, 1))
 	return ggui.Sz(size.W*scale, size.H*scale)
 }
 
@@ -244,8 +292,16 @@ func chatImages(m *model, node string, held, named []string) ggui.Widget {
 // attachmentStrip shows the files a draft goes with, over its text: an
 // image as its thumbnail, with what is drawn on it, which opens it to be
 // drawn on; another file as its name; each with a button that takes it off.
+// They are one row however many they are, which scrolls sideways past the
+// width there is, and to the files just attached.
 func attachmentStrip(m *model, a attachments) ggui.Widget {
-	return ggui.View(a.paths, func(paths []string) ggui.Widget {
+	ctrl := &widget.ScrollController{}
+	shown := signal.Peek(a.paths)
+	return skin.Scroll(ggui.View(a.paths, func(paths []string) ggui.Widget {
+		if n := len(paths); n > 0 && !slices.Contains(shown, paths[n-1]) {
+			ctrl.JumpTo(math.Inf(1)) // the end, once the row is laid out
+		}
+		shown = paths
 		if len(paths) == 0 {
 			return widget.EmptyBox()
 		}
@@ -257,13 +313,32 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) || isSVG(p) {
-				item = chatThumb(m, node, p, false, func(v mdview.Image) { a.annotate(m, node, p, v) },
-					func(v mdview.Image, w ggui.Widget) ggui.Widget {
+				img := a.marks.of(p)
+				item = chatThumb(m, node, p, thumbLook{
+					show: func(v mdview.Image) { a.annotate(m, node, p, v) },
+					over: func(v mdview.Image, w ggui.Widget) ggui.Widget {
 						if !v.Ready() || !canAnnotate(p, v) {
 							return w
 						}
-						return surface.Widget(&markedThumb{child: w, image: a.marks.of(p), tag: markTag(a.marks.of(p))})
-					}, a.marks.of(p), sizes[p])
+						return surface.Widget(&markedThumb{child: w, image: img})
+					},
+					tag: func(v mdview.Image) ggui.Widget {
+						if !v.Ready() || !canAnnotate(p, v) {
+							return nil
+						}
+						return markTag(img)
+					},
+					wrap: func(v mdview.Image, w ggui.Widget) ggui.Widget {
+						if !v.Ready() || !canAnnotate(p, v) {
+							return w
+						}
+						return ui.TooltipText(w, func() string { return markSummary(signal.Peek(img.history)) }).Key(chatImageKey(node, p))
+					},
+					marked: img,
+					size:   sizes[p],
+					box:    ggui.Sz(draftThumbW, draftThumbH),
+					min:    draftThumbMin,
+				})
 			} else {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),
@@ -273,8 +348,9 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 			}
 			items[i] = surface.Widget(&cornered{child: item, corner: widget.Box(remove).Fill(skin.Surface1).Radius(5)})
 		}
-		return widget.Box(widget.Wrap(items...).Gap(6).RunGap(6)).Pad(0, 0, 4, 0)
-	})
+		// Leave room around the row for the focus ring and the scrollbar lane below.
+		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(3, 3, 10, 3)
+	})).Controller(ctrl).Horizontal().FadeEdges(12).FollowEnd()
 }
 
 // cornered is its child, as large as the child is, with corner over its
