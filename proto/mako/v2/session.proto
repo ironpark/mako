@@ -233,6 +233,25 @@ message SessionInfo {
   // its own is on none, though the status says that its subagents still work
   // (revision 108).
   uint64 turn = 56;
+  // agent_project is the project the session's agent is in, whether or not it
+  // spans nodes, so that agents of other projects on other nodes can write to
+  // it; set in the state a daemon sends its peers, as agent_scope is
+  // (revision 115).
+  AgentProject agent_project = 57;
+}
+
+// AgentProject is the project of a session's agent, to agents of others
+// (revision 115).
+message AgentProject {
+  // key names the project as WorkspaceState.agent_links does, the same on
+  // every node.
+  string key = 1;
+  // name is what the user knows the project by.
+  string name = 2;
+  // named says that the user gave the session its name. One that Mako or the
+  // agent made up says what the agent works on, and agents of other projects
+  // are not told it.
+  bool named = 3;
 }
 
 // AgentWork is what became of an agent's work (revision 109).

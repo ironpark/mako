@@ -28,7 +28,9 @@ public  final class RelayAgentMessage extends
     toSessionId_ = "";
     text_ = "";
     scope_ = "";
+    toProject_ = "";
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -241,7 +243,8 @@ public  final class RelayAgentMessage extends
   private java.lang.String scope_;
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -253,7 +256,8 @@ public  final class RelayAgentMessage extends
   }
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -266,7 +270,8 @@ public  final class RelayAgentMessage extends
   }
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -280,7 +285,8 @@ public  final class RelayAgentMessage extends
   }
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -291,7 +297,8 @@ public  final class RelayAgentMessage extends
   }
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -302,6 +309,160 @@ public  final class RelayAgentMessage extends
     checkByteStringIsUtf8(value);
     scope_ = value.toStringUtf8();
 
+  }
+
+  public static final int TO_PROJECT_FIELD_NUMBER = 6;
+  private java.lang.String toProject_;
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @return The toProject.
+   */
+  @java.lang.Override
+  public java.lang.String getToProject() {
+    return toProject_;
+  }
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @return The bytes for toProject.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getToProjectBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(toProject_);
+  }
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @param value The toProject to set.
+   */
+  private void setToProject(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    toProject_ = value;
+  }
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   */
+  private void clearToProject() {
+
+    toProject_ = getDefaultInstance().getToProject();
+  }
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @param value The bytes for toProject to set.
+   */
+  private void setToProjectBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    toProject_ = value.toStringUtf8();
+
+  }
+
+  public static final int SEEN_REMOVAL_FIELD_NUMBER = 7;
+  private dev.ironpark.mako.v2.HLC seenRemoval_;
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSeenRemoval() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.HLC getSeenRemoval() {
+    return seenRemoval_ == null ? dev.ironpark.mako.v2.HLC.getDefaultInstance() : seenRemoval_;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   */
+  private void setSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+    java.util.Objects.requireNonNull(value);
+    seenRemoval_ = value;
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+    java.util.Objects.requireNonNull(value);
+    if (seenRemoval_ != null &&
+        seenRemoval_ != dev.ironpark.mako.v2.HLC.getDefaultInstance()) {
+      seenRemoval_ =
+        dev.ironpark.mako.v2.HLC.newBuilder(seenRemoval_).mergeFrom(value).buildPartial();
+    } else {
+      seenRemoval_ = value;
+    }
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   */
+  private void clearSeenRemoval() {
+    seenRemoval_ = null;
+    bitField0_ = (bitField0_ & ~0x00000001);
   }
 
   public static dev.ironpark.mako.v2.RelayAgentMessage parseFrom(
@@ -627,7 +788,8 @@ public  final class RelayAgentMessage extends
 
     /**
      * <pre>
-     * the project both are in, "project:" and its ID
+     * scope is the project both are in, "project:" and its ID; with to_project
+     * the sender's, as its AgentProject.key says.
      * </pre>
      *
      * <code>string scope = 5 [json_name = "scope"];</code>
@@ -639,7 +801,8 @@ public  final class RelayAgentMessage extends
     }
     /**
      * <pre>
-     * the project both are in, "project:" and its ID
+     * scope is the project both are in, "project:" and its ID; with to_project
+     * the sender's, as its AgentProject.key says.
      * </pre>
      *
      * <code>string scope = 5 [json_name = "scope"];</code>
@@ -652,7 +815,8 @@ public  final class RelayAgentMessage extends
     }
     /**
      * <pre>
-     * the project both are in, "project:" and its ID
+     * scope is the project both are in, "project:" and its ID; with to_project
+     * the sender's, as its AgentProject.key says.
      * </pre>
      *
      * <code>string scope = 5 [json_name = "scope"];</code>
@@ -667,7 +831,8 @@ public  final class RelayAgentMessage extends
     }
     /**
      * <pre>
-     * the project both are in, "project:" and its ID
+     * scope is the project both are in, "project:" and its ID; with to_project
+     * the sender's, as its AgentProject.key says.
      * </pre>
      *
      * <code>string scope = 5 [json_name = "scope"];</code>
@@ -680,7 +845,8 @@ public  final class RelayAgentMessage extends
     }
     /**
      * <pre>
-     * the project both are in, "project:" and its ID
+     * scope is the project both are in, "project:" and its ID; with to_project
+     * the sender's, as its AgentProject.key says.
      * </pre>
      *
      * <code>string scope = 5 [json_name = "scope"];</code>
@@ -691,6 +857,169 @@ public  final class RelayAgentMessage extends
         com.google.protobuf.ByteString value) {
       copyOnWrite();
       instance.setScopeBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * to_project is the recipient's AgentProject.key when that is another
+     * project, which the user let the sender write to (revision 115).
+     * </pre>
+     *
+     * <code>string to_project = 6 [json_name = "toProject"];</code>
+     * @return The toProject.
+     */
+    @java.lang.Override
+    public java.lang.String getToProject() {
+      return instance.getToProject();
+    }
+    /**
+     * <pre>
+     * to_project is the recipient's AgentProject.key when that is another
+     * project, which the user let the sender write to (revision 115).
+     * </pre>
+     *
+     * <code>string to_project = 6 [json_name = "toProject"];</code>
+     * @return The bytes for toProject.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getToProjectBytes() {
+      return instance.getToProjectBytes();
+    }
+    /**
+     * <pre>
+     * to_project is the recipient's AgentProject.key when that is another
+     * project, which the user let the sender write to (revision 115).
+     * </pre>
+     *
+     * <code>string to_project = 6 [json_name = "toProject"];</code>
+     * @param value The toProject to set.
+     * @return This builder for chaining.
+     */
+    public Builder setToProject(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setToProject(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * to_project is the recipient's AgentProject.key when that is another
+     * project, which the user let the sender write to (revision 115).
+     * </pre>
+     *
+     * <code>string to_project = 6 [json_name = "toProject"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearToProject() {
+      copyOnWrite();
+      instance.clearToProject();
+      return this;
+    }
+    /**
+     * <pre>
+     * to_project is the recipient's AgentProject.key when that is another
+     * project, which the user let the sender write to (revision 115).
+     * </pre>
+     *
+     * <code>string to_project = 6 [json_name = "toProject"];</code>
+     * @param value The bytes for toProject to set.
+     * @return This builder for chaining.
+     */
+    public Builder setToProjectBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setToProjectBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSeenRemoval() {
+      return instance.hasSeenRemoval();
+    }
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.HLC getSeenRemoval() {
+      return instance.getSeenRemoval();
+    }
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    public Builder setSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+      copyOnWrite();
+      instance.setSeenRemoval(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    public Builder setSeenRemoval(
+        dev.ironpark.mako.v2.HLC.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSeenRemoval(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    public Builder mergeSeenRemoval(dev.ironpark.mako.v2.HLC value) {
+      copyOnWrite();
+      instance.mergeSeenRemoval(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * seen_removal is when the pair was last taken back, of agent_links, as far
+     * as the sender's node knows; unset for never. The recipient's node refuses
+     * the message when it knows of a later one, and else lets the recipient's
+     * project answer.
+     * </pre>
+     *
+     * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+     */
+    public Builder clearSeenRemoval() {  copyOnWrite();
+      instance.clearSeenRemoval();
       return this;
     }
 
@@ -710,15 +1039,18 @@ public  final class RelayAgentMessage extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "fromSessionId_",
             "toSessionId_",
             "text_",
             "scope_",
+            "toProject_",
+            "seenRemoval_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

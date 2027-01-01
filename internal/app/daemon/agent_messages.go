@@ -724,7 +724,7 @@ func (m *agentMessages) fromUser(to, text, project string) (agentMessage, error)
 // relayed keeps a copy of msg, which this node passed to the inbox of an
 // agent on another, in its history alone: the thread of the agent that
 // sent it reads whole on this node too.
-func (m *agentMessages) relayed(msg agentMessage, project string) error {
+func (m *agentMessages) relayed(msg agentMessage, ends messageEnds) error {
 	return m.mutate(func() (messageFile, bool, error) {
 		next := m.copyLocked()
 		next.Version = agentMessageFileVersion
@@ -733,7 +733,11 @@ func (m *agentMessages) relayed(msg agentMessage, project string) error {
 		if msg.Created.IsZero() {
 			msg.Created = time.Now().UTC()
 		}
-		next.History = trimAgentHistory(append(next.History, agentMessageRecord{Message: msg, Project: project, State: "relayed", Stamped: true}))
+		rec := agentMessageRecord{Message: msg, Project: ends.from, State: "relayed", Stamped: true}
+		if ends.to != ends.from {
+			rec.ToProject = ends.to
+		}
+		next.History = trimAgentHistory(append(next.History, rec))
 		next.addContact(msg)
 		return next, true, nil
 	})

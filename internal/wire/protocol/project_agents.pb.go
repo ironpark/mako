@@ -682,7 +682,17 @@ type RelayAgentMessage struct {
 	FromSessionId string                 `protobuf:"bytes,2,opt,name=from_session_id,json=fromSessionId,proto3" json:"from_session_id,omitempty"`
 	ToSessionId   string                 `protobuf:"bytes,3,opt,name=to_session_id,json=toSessionId,proto3" json:"to_session_id,omitempty"`
 	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	Scope         string                 `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"` // the project both are in, "project:" and its ID
+	// scope is the project both are in, "project:" and its ID; with to_project
+	// the sender's, as its AgentProject.key says.
+	Scope string `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
+	// to_project is the recipient's AgentProject.key when that is another
+	// project, which the user let the sender write to (revision 115).
+	ToProject string `protobuf:"bytes,6,opt,name=to_project,json=toProject,proto3" json:"to_project,omitempty"`
+	// seen_removal is when the pair was last taken back, of agent_links, as far
+	// as the sender's node knows; unset for never. The recipient's node refuses
+	// the message when it knows of a later one, and else lets the recipient's
+	// project answer.
+	SeenRemoval   *HLC `protobuf:"bytes,7,opt,name=seen_removal,json=seenRemoval,proto3" json:"seen_removal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -750,6 +760,20 @@ func (x *RelayAgentMessage) GetScope() string {
 		return x.Scope
 	}
 	return ""
+}
+
+func (x *RelayAgentMessage) GetToProject() string {
+	if x != nil {
+		return x.ToProject
+	}
+	return ""
+}
+
+func (x *RelayAgentMessage) GetSeenRemoval() *HLC {
+	if x != nil {
+		return x.SeenRemoval
+	}
+	return nil
 }
 
 // RelaySpawnAgent asks another node's daemon to spawn an agent session in a
@@ -948,7 +972,7 @@ var File_mako_v2_project_agents_proto protoreflect.FileDescriptor
 
 const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\n" +
-	"\x1cmako/v2/project_agents.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"e\n" +
+	"\x1cmako/v2/project_agents.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\x1a\x17mako/v2/workspace.proto\"e\n" +
 	"\x11ReadProjectAgents\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12#\n" +
@@ -993,13 +1017,16 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\x05paths\x18\x03 \x03(\tR\x05paths\x12\x1b\n" +
 	"\tgive_dirs\x18\x04 \x01(\bR\bgiveDirs\"=\n" +
 	"\bProjects\x121\n" +
-	"\bprojects\x18\x01 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"\xa2\x01\n" +
+	"\bprojects\x18\x01 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"\xf2\x01\n" +
 	"\x11RelayAgentMessage\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12&\n" +
 	"\x0ffrom_session_id\x18\x02 \x01(\tR\rfromSessionId\x12\"\n" +
 	"\rto_session_id\x18\x03 \x01(\tR\vtoSessionId\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x14\n" +
-	"\x05scope\x18\x05 \x01(\tR\x05scope\"\x86\x02\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scope\x12\x1d\n" +
+	"\n" +
+	"to_project\x18\x06 \x01(\tR\ttoProject\x12/\n" +
+	"\fseen_removal\x18\a \x01(\v2\f.mako.v2.HLCR\vseenRemoval\"\x86\x02\n" +
 	"\x0fRelaySpawnAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12*\n" +
@@ -1047,6 +1074,7 @@ var file_mako_v2_project_agents_proto_goTypes = []any{
 	(*RelayStopAgent)(nil),        // 12: mako.v2.RelayStopAgent
 	(*SessionInfo)(nil),           // 13: mako.v2.SessionInfo
 	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
+	(*HLC)(nil),                   // 15: mako.v2.HLC
 }
 var file_mako_v2_project_agents_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ProjectAgents.agents:type_name -> mako.v2.ProjectAgent
@@ -1056,11 +1084,12 @@ var file_mako_v2_project_agents_proto_depIdxs = []int32{
 	3,  // 4: mako.v2.SessionMessages.messages:type_name -> mako.v2.AgentMessage
 	8,  // 5: mako.v2.SetProjects.projects:type_name -> mako.v2.ProjectScope
 	8,  // 6: mako.v2.Projects.projects:type_name -> mako.v2.ProjectScope
-	7,  // [7:7] is the sub-list for method output_type
-	7,  // [7:7] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	15, // 7: mako.v2.RelayAgentMessage.seen_removal:type_name -> mako.v2.HLC
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_project_agents_proto_init() }
@@ -1069,6 +1098,7 @@ func file_mako_v2_project_agents_proto_init() {
 		return
 	}
 	file_mako_v2_session_proto_init()
+	file_mako_v2_workspace_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

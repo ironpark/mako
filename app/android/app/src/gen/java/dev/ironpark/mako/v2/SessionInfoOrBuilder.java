@@ -882,4 +882,29 @@ public interface SessionInfoOrBuilder extends
    * @return The turn.
    */
   long getTurn();
+
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   * @return Whether the agentProject field is set.
+   */
+  boolean hasAgentProject();
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   * @return The agentProject.
+   */
+  dev.ironpark.mako.v2.AgentProject getAgentProject();
 }

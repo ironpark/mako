@@ -3205,6 +3205,88 @@ public  final class SessionInfo extends
     turn_ = 0L;
   }
 
+  public static final int AGENT_PROJECT_FIELD_NUMBER = 57;
+  private dev.ironpark.mako.v2.AgentProject agentProject_;
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   */
+  @java.lang.Override
+  public boolean hasAgentProject() {
+    return ((bitField0_ & 0x00010000) != 0);
+  }
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AgentProject getAgentProject() {
+    return agentProject_ == null ? dev.ironpark.mako.v2.AgentProject.getDefaultInstance() : agentProject_;
+  }
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   */
+  private void setAgentProject(dev.ironpark.mako.v2.AgentProject value) {
+    java.util.Objects.requireNonNull(value);
+    agentProject_ = value;
+    bitField0_ |= 0x00010000;
+  }
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeAgentProject(dev.ironpark.mako.v2.AgentProject value) {
+    java.util.Objects.requireNonNull(value);
+    if (agentProject_ != null &&
+        agentProject_ != dev.ironpark.mako.v2.AgentProject.getDefaultInstance()) {
+      agentProject_ =
+        dev.ironpark.mako.v2.AgentProject.newBuilder(agentProject_).mergeFrom(value).buildPartial();
+    } else {
+      agentProject_ = value;
+    }
+    bitField0_ |= 0x00010000;
+  }
+  /**
+   * <pre>
+   * agent_project is the project the session's agent is in, whether or not it
+   * spans nodes, so that agents of other projects on other nodes can write to
+   * it; set in the state a daemon sends its peers, as agent_scope is
+   * (revision 115).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+   */
+  private void clearAgentProject() {
+    agentProject_ = null;
+    bitField0_ = (bitField0_ & ~0x00010000);
+  }
+
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -6617,6 +6699,95 @@ public  final class SessionInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    @java.lang.Override
+    public boolean hasAgentProject() {
+      return instance.hasAgentProject();
+    }
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AgentProject getAgentProject() {
+      return instance.getAgentProject();
+    }
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    public Builder setAgentProject(dev.ironpark.mako.v2.AgentProject value) {
+      copyOnWrite();
+      instance.setAgentProject(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    public Builder setAgentProject(
+        dev.ironpark.mako.v2.AgentProject.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAgentProject(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    public Builder mergeAgentProject(dev.ironpark.mako.v2.AgentProject value) {
+      copyOnWrite();
+      instance.mergeAgentProject(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_project is the project the session's agent is in, whether or not it
+     * spans nodes, so that agents of other projects on other nodes can write to
+     * it; set in the state a daemon sends its peers, as agent_scope is
+     * (revision 115).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentProject agent_project = 57 [json_name = "agentProject"];</code>
+     */
+    public Builder clearAgentProject() {  copyOnWrite();
+      instance.clearAgentProject();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionInfo)
   }
   @java.lang.Override
@@ -6691,16 +6862,18 @@ public  final class SessionInfo extends
             "joined_",
             "unlogged_",
             "turn_",
+            "agentProject_",
           };
           java.lang.String info =
-              "\u00008\u0000\u0001\u000188\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u00009\u0000\u0001\u000199\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
               "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r0\u0007" +
-              "1\u02082\u000b3\u00034\u1009\u000e5\u1009\u000f6\u00077\u00078\u0003";
+              "1\u02082\u000b3\u00034\u1009\u000e5\u1009\u000f6\u00077\u00078\u00039\u1009\u0010" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

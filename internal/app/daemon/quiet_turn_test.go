@@ -229,7 +229,7 @@ func TestAnExpectedMessageStaysExpected(t *testing.T) {
 		}
 	}
 	send(id, "asked", "Is main green?")
-	if err := messages.relayed(agentMessage{From: id, To: "far", Text: "Is main green?"}, ""); err != nil {
+	if err := messages.relayed(agentMessage{From: id, To: "far", Text: "Is main green?"}, messageEnds{}); err != nil {
 		t.Fatal(err)
 	}
 	for range maxAgentHistory + 1 {

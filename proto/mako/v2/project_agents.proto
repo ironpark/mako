@@ -4,6 +4,7 @@ package mako.v2;
 
 import "google/protobuf/timestamp.proto";
 import "mako/v2/session.proto";
+import "mako/v2/workspace.proto";
 
 option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
@@ -112,7 +113,17 @@ message RelayAgentMessage {
   string from_session_id = 2;
   string to_session_id = 3;
   string text = 4;
-  string scope = 5; // the project both are in, "project:" and its ID
+  // scope is the project both are in, "project:" and its ID; with to_project
+  // the sender's, as its AgentProject.key says.
+  string scope = 5;
+  // to_project is the recipient's AgentProject.key when that is another
+  // project, which the user let the sender write to (revision 115).
+  string to_project = 6;
+  // seen_removal is when the pair was last taken back, of agent_links, as far
+  // as the sender's node knows; unset for never. The recipient's node refuses
+  // the message when it knows of a later one, and else lets the recipient's
+  // project answer.
+  HLC seen_removal = 7;
 }
 
 // RelaySpawnAgent asks another node's daemon to spawn an agent session in a

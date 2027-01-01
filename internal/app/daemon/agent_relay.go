@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/crdtwire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/internal/wire/workspace"
@@ -59,8 +60,8 @@ var errNotLed = errors.New("only agents you spawned, or that the user put in you
 var errNotInProject = errors.New("recipient is not a messaging session in this project")
 
 // shareScopes marks sessions, this daemon's, as they go to its peers: each
-// with the project of several folders its agent is in, and whether the
-// agent takes messages.
+// with the project of several folders its agent is in, the project it is in
+// to agents of others, and whether the agent takes messages.
 func (d *Daemon) shareScopes(sessions []*protocol.SessionInfo) {
 	for _, info := range sessions {
 		if !isAgent(info) {
@@ -68,6 +69,11 @@ func (d *Daemon) shareScopes(sessions []*protocol.SessionInfo) {
 		}
 		info.AgentScope = d.sharedScope(info)
 		info.AgentMessaging = d.canReceiveAgentMessage(info)
+		if !d.isLocalSSHSession(info.GetId()) {
+			info.AgentProject = &protocol.AgentProject{
+				Key: d.linkKey(d.projectScope(info)), Name: d.projectName(info), Named: d.givenName(info.GetId()) != "",
+			}
+		}
 	}
 }
 
@@ -137,6 +143,8 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 		}
 		if sender, ok := d.storeSessions().Info(from, nil); ok {
 			ends.fromName = d.projectName(sender)
+		} else {
+			ends.fromName = d.meshAgent(from).GetAgentProject().GetName()
 		}
 	}
 	return d.projectAgents.messages.sendBetween(from, to, text, ends)
@@ -199,41 +207,91 @@ func (d *Daemon) remoteSummary(info *protocol.SessionInfo) agentSummary {
 	return out
 }
 
-// sendAgentMessage sends text from peer's agent to the agent of session
-// to: into its inbox when it is this daemon's, else to the daemon of the
-// node it is on, when it is in peer's project there. One for an agent of
-// another project is held until the user allows it, and then has the state
-// messageHeld and no ID.
+// meshAgent is the session id of another node whose daemon says which project
+// its agent is in, nil for none.
+func (d *Daemon) meshAgent(id string) *protocol.SessionInfo {
+	for _, info := range d.meshAgents() {
+		if info.GetId() == id {
+			return info
+		}
+	}
+	return nil
+}
+
+// meshAgents are the agents on other nodes, of any project, whose daemons say
+// which: none of a daemon older than that.
+func (d *Daemon) meshAgents() []*protocol.SessionInfo {
+	nodeID := d.config().NodeID
+	return slices.DeleteFunc(slices.Clone(d.meshSessions(d.routing())), func(info *protocol.SessionInfo) bool {
+		return info.GetNodeId() == nodeID || !isAgent(info) || info.GetAgentProject().GetKey() == ""
+	})
+}
+
+// sendAgentMessage sends text from peer's agent to the agent of session to,
+// on this node or another. One for an agent of another project is held until
+// the user allows it, and then has the state messageHeld and no ID.
 func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text string) (agentMessage, error) {
 	if err := d.sandboxReach(peer.id, to, true); err != nil {
 		return agentMessage{}, err
 	}
 	text = trimSenderOpener(text, d.sessionNames(peer))
 	scope := d.projectScope(peer.session.Info())
-	if info, ok := d.storeSessions().Info(to, nil); ok && !d.mayMessage(scope, peer.id, info) {
+	info, ok := d.storeSessions().Info(to, nil)
+	if !ok && !d.holdsSession(to) && d.remoteAgent(scope, to) == nil {
+		info = d.meshAgent(to)
+		ok = info != nil
+	}
+	if ok && !d.mayMessage(scope, peer.id, info) {
 		return d.askToMessage(peer, info, text)
 	}
-	if d.projectAgents.peer(to) != nil || d.storeSessions().HasRecord(to) {
-		return d.sendLocalAgentMessage(ctx, scope, peer.id, to, text)
+	return d.deliverAgentMessage(ctx, scope, peer.id, to, text)
+}
+
+// holdsSession reports whether session id is this daemon's.
+func (d *Daemon) holdsSession(id string) bool {
+	return d.projectAgents.peer(id) != nil || d.storeSessions().HasRecord(id)
+}
+
+// deliverAgentMessage leaves text from the agent of session from, in scope, in
+// the inbox of session to: here when it is this daemon's, else through the
+// daemon of its node. The recipient is of from's project, or one the user let
+// from write to.
+func (d *Daemon) deliverAgentMessage(ctx context.Context, scope, from, to, text string) (agentMessage, error) {
+	if d.holdsSession(to) {
+		return d.sendLocalAgentMessage(ctx, scope, from, to, text)
 	}
+	req := &protocol.RelayAgentMessage{FromSessionId: from, ToSessionId: to, Text: text, Scope: scope}
+	ends := messageEnds{from: scope, to: scope}
 	remote := d.remoteAgent(scope, to)
-	if remote == nil || !remote.GetAgentMessaging() {
+	if remote == nil {
+		if remote = d.meshAgent(to); remote == nil {
+			return agentMessage{}, errNotInProject
+		}
+		own, other := d.linkKey(scope), remote.GetAgentProject().GetKey()
+		// Read before the permission is: see sendLocalAgentMessage.
+		seen := removedAt(d.workspace.get(false).GetState(), workspace.MessageLink(own, other))
+		if !d.linked(from, own, to, other) {
+			return agentMessage{}, errNotInProject
+		}
+		req.Scope, req.ToProject, req.SeenRemoval = own, other, crdtwire.FromHLC(seen)
+		ends.to = other
+	}
+	if !remote.GetAgentMessaging() {
 		return agentMessage{}, errNotInProject
 	}
+	req.NodeId = remote.GetNodeId()
 	timeout := relayTimeout
 	if remote.GetState() == protocol.StateStopped || remote.GetState() == protocol.StateExited {
 		timeout = relaySpawnTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	reply, err := forward[*protocol.AgentMessage](ctx, d, protocol.TypeRelayAgentMessage, &protocol.RelayAgentMessage{
-		NodeId: remote.GetNodeId(), FromSessionId: peer.id, ToSessionId: to, Text: text, Scope: scope,
-	})
+	reply, err := forward[*protocol.AgentMessage](ctx, d, protocol.TypeRelayAgentMessage, req)
 	if err != nil {
 		return agentMessage{}, fmt.Errorf("%s did not take the message: %w", d.nodeName(remote.GetNodeId()), err)
 	}
 	sent := agentMessageOf(reply)
-	if err := d.projectAgents.messages.relayed(sent, scope); err != nil {
+	if err := d.projectAgents.messages.relayed(sent, ends); err != nil {
 		d.log.Warn("keeping a relayed message", "to", to, "err", err)
 	}
 	return sent, nil
@@ -247,13 +305,18 @@ func (d *Daemon) handleRelayAgentMessage(ctx context.Context, stream *transport.
 
 // takeRelayedMessage keeps a message an agent on another node sent one of
 // this daemon's, in its inbox: when the two are in the project the message
-// says, the sender as its node says and the recipient as this one does.
+// says, the sender as its node says and the recipient as this one does, or in
+// two that the user lets write to each other.
 func (d *Daemon) takeRelayedMessage(ctx context.Context, req *protocol.RelayAgentMessage) (*protocol.AgentMessage, error) {
 	scope := req.GetScope()
 	if err := checkAgentText(req.GetText()); err != nil {
 		return nil, err
 	}
-	if d.remoteAgent(scope, req.GetFromSessionId()) == nil {
+	if req.GetToProject() != "" {
+		if err := d.takeRelayedLink(req); err != nil {
+			return nil, err
+		}
+	} else if d.remoteAgent(scope, req.GetFromSessionId()) == nil {
 		return nil, errors.New("the sender is not an agent of this project")
 	}
 	msg, err := d.sendLocalAgentMessage(ctx, scope, req.GetFromSessionId(), req.GetToSessionId(), req.GetText())

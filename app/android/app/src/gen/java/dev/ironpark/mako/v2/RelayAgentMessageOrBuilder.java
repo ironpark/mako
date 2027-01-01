@@ -68,7 +68,8 @@ public interface RelayAgentMessageOrBuilder extends
 
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -77,7 +78,8 @@ public interface RelayAgentMessageOrBuilder extends
   java.lang.String getScope();
   /**
    * <pre>
-   * the project both are in, "project:" and its ID
+   * scope is the project both are in, "project:" and its ID; with to_project
+   * the sender's, as its AgentProject.key says.
    * </pre>
    *
    * <code>string scope = 5 [json_name = "scope"];</code>
@@ -85,4 +87,51 @@ public interface RelayAgentMessageOrBuilder extends
    */
   com.google.protobuf.ByteString
       getScopeBytes();
+
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @return The toProject.
+   */
+  java.lang.String getToProject();
+  /**
+   * <pre>
+   * to_project is the recipient's AgentProject.key when that is another
+   * project, which the user let the sender write to (revision 115).
+   * </pre>
+   *
+   * <code>string to_project = 6 [json_name = "toProject"];</code>
+   * @return The bytes for toProject.
+   */
+  com.google.protobuf.ByteString
+      getToProjectBytes();
+
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   * @return Whether the seenRemoval field is set.
+   */
+  boolean hasSeenRemoval();
+  /**
+   * <pre>
+   * seen_removal is when the pair was last taken back, of agent_links, as far
+   * as the sender's node knows; unset for never. The recipient's node refuses
+   * the message when it knows of a later one, and else lets the recipient's
+   * project answer.
+   * </pre>
+   *
+   * <code>.mako.v2.HLC seen_removal = 7 [json_name = "seenRemoval"];</code>
+   * @return The seenRemoval.
+   */
+  dev.ironpark.mako.v2.HLC getSeenRemoval();
 }
