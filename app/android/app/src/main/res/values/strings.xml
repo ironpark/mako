@@ -259,6 +259,7 @@
         <item quantity="other">and %1$d more questions</item>
     </plurals>
     <string name="notice_plan">%1$s has a plan</string>
+    <string name="notice_project_message">%1$s wants to message another project</string>
     <string name="plan_ready">Ready to carry out the plan?</string>
     <string name="review">Review</string>
     <string name="plan_auto">Yes, in auto mode</string>

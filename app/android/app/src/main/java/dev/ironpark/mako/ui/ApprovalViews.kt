@@ -254,7 +254,8 @@ internal fun Approval.heldMessages(): List<HeldMessage> = runCatching {
 internal fun ProjectMessageCard(s: SessionInfo, onAnswer: (decision: String, option: String, message: String) -> Unit) {
     val a = s.approval
     val held = remember(a.input) { a.heldMessages() }
-    var why by rememberSaveable(a.id) { mutableStateOf("") }
+    // Not by the approval's ID, which is another with each message that joins it.
+    var why by rememberSaveable(s.id, a.detail) { mutableStateOf("") }
     WaitCard(s, stringResource(R.string.project_message_title, a.detail), onTerminal = null) {
         Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in held) Column(Modifier.fillMaxWidth()) {

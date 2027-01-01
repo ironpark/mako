@@ -254,6 +254,7 @@
         <item quantity="other">ほか質問%1$d件</item>
     </plurals>
     <string name="notice_plan">%1$sのプランができました</string>
+    <string name="notice_project_message">%1$sが別のプロジェクトへの送信を求めています</string>
     <string name="plan_ready">このプランを実行しますか？</string>
     <string name="review">確認</string>
     <string name="plan_auto">はい、自動モードで</string>

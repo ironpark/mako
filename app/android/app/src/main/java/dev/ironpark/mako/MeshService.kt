@@ -218,6 +218,7 @@ class MeshService : Service() {
         val secret = s.wantsSecret()
         val text = when {
             secret -> getString(R.string.notice_secret_text, s.approval.detail)
+            s.writesElsewhere() -> getString(R.string.project_message_title, s.approval.detail)
             else -> questions.firstOrNull()?.question ?: s.approval.detail
         }
         val notice = NotificationCompat.Builder(this, AGENTS)
@@ -227,6 +228,7 @@ class MeshService : Service() {
                     secret -> getString(R.string.notice_secret, who)
                     questions.isNotEmpty() -> getString(R.string.notice_question, who)
                     s.plans() -> getString(R.string.notice_plan, who)
+                    s.writesElsewhere() -> getString(R.string.notice_project_message, who)
                     else -> getString(R.string.notice_approval, who, s.approval.tool)
                 }
             )

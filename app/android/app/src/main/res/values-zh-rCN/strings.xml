@@ -254,6 +254,7 @@
         <item quantity="other">还有 %1$d 个问题</item>
     </plurals>
     <string name="notice_plan">%1$s 已拟好计划</string>
+    <string name="notice_project_message">%1$s 想向另一个项目发送消息</string>
     <string name="plan_ready">要执行此计划吗？</string>
     <string name="review">查看</string>
     <string name="plan_auto">是，使用自动模式</string>

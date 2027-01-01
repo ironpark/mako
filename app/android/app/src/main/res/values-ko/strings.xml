@@ -254,6 +254,7 @@
         <item quantity="other">외 질문 %1$d개</item>
     </plurals>
     <string name="notice_plan">%1$s의 플랜</string>
+    <string name="notice_project_message">%1$s: 다른 프로젝트로 메시지 전송 승인 요청</string>
     <string name="plan_ready">이 플랜대로 진행할까요?</string>
     <string name="review">검토</string>
     <string name="plan_auto">예, 자동 모드로</string>
