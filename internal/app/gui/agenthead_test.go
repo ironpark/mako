@@ -17,37 +17,39 @@ func FuzzAgentHead(f *testing.F) {
 	f.Add(uint16(300), uint16(80), uint16(140), uint16(24), uint16(30), uint8(6))
 	f.Add(uint16(60), uint16(20), uint16(0), uint16(0), uint16(40), uint8(0))
 	f.Add(uint16(110), uint16(200), uint16(90), uint16(24), uint16(180), uint8(10))
+	f.Add(uint16(300), uint16(158), uint16(125), uint16(48), uint16(45), uint8(6))
 	f.Fuzz(func(t *testing.T, line, title, tag, when, key uint16, zoom uint8) {
+		const eps = 1e-9 // what rounding may take
 		width, scale := float64(line%600), 1+float64(zoom%20)/10
 		natural := func(v uint16) float64 { return float64(v % 400) }
 		titleW, tagW, whenW, keyW := natural(title), natural(tag), natural(when), natural(key)
 		room, keyRoom, timed := fitAgentHead(width, titleW, tagW, whenW, keyW, scale)
 
-		if keyRoom > keyW || keyRoom < min(keyW, width/2-agentHeadGap) {
+		if keyRoom > keyW || keyRoom < min(keyW, width/2-agentHeadGap)-eps {
 			t.Fatalf("the shortcut has %v of %v on a line of %v", keyRoom, keyW, width)
 		}
 		need := min(titleW, agentTitleMin*scale)
 		left := width - agentHeadTaken(keyRoom)
-		if left < 0 {
+		if left < -eps {
 			t.Fatalf("the shortcut has %v of a line of %v", keyRoom, width)
 		}
 		if timed {
 			left -= agentHeadTaken(whenW)
 		}
-		if (room > 0 || timed) && left-agentHeadTaken(room) < need {
+		if (room > 0 || timed) && left-agentHeadTaken(room) < need-eps {
 			t.Fatalf("the title has %v, want at least %v", left-agentHeadTaken(room), need)
 		}
-		if room > 0 && (room > min(tagW, agentTagMax) || room < min(tagW, agentTagMax, agentTagMin*scale)) {
+		if room > 0 && (room > min(tagW, agentTagMax) || room < min(tagW, agentTagMax, agentTagMin*scale)-eps) {
 			t.Fatalf("the tag has %v of %v", room, tagW)
 		}
 		if room > 0 && !timed {
 			t.Fatal("the time gave way before the tag")
 		}
 		// Nothing gives way that there is room for.
-		if !timed && left-agentHeadTaken(whenW) >= need {
+		if !timed && left-agentHeadTaken(whenW) >= need+eps {
 			t.Fatalf("no time, with %v left for a title of %v", left, need)
 		}
-		if full := min(tagW, agentTagMax); timed && room < full && left-agentHeadTaken(full) >= need {
+		if full := min(tagW, agentTagMax); timed && room < full && left-agentHeadTaken(full) >= need+eps {
 			t.Fatalf("the tag has %v of %v, with %v left for a title of %v", room, full, left, need)
 		}
 	})
