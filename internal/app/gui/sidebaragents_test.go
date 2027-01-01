@@ -436,6 +436,13 @@ func BenchmarkAgentStatusChange(b *testing.B) {
 // sidebar (behind-UI backdrop), it falls back to Canvas.FadeEdges only while
 // more rows lie below the viewport.
 func TestAgentsPanelFadeLayersAndOffload(t *testing.T) {
+	t.Run("one space", func(t *testing.T) { testAgentsPanelFade(t, spaceList{}) })
+	t.Run("dots of two spaces", func(t *testing.T) {
+		testAgentsPanelFade(t, spaceList{Spaces: []space{{ID: "sp-other", Name: "Other"}}})
+	})
+}
+
+func testAgentsPanelFade(t *testing.T, spaces spaceList) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	defer ggui.SetClock(func() time.Time { return now })()
 
@@ -450,6 +457,7 @@ func TestAgentsPanelFadeLayersAndOffload(t *testing.T) {
 			}
 		}
 		signal.Set(m.sessions.Sessions, sessions)
+		signal.Set(m.Spaces, spaces)
 		return m
 	}
 
@@ -526,4 +534,66 @@ func TestAgentsPanelFadeLayersAndOffload(t *testing.T) {
 	if got := pl.Layers(); got != 0 {
 		t.Fatalf("transparent agentsPanel scrolled to bottom used %d layers, want 0", got)
 	}
+}
+
+// No row is under the spaces' dots to be seen or clicked beside them, and the
+// list still scrolls to its end under a row dragged to its foot.
+func TestAgentsEndAboveTheSpaceDots(t *testing.T) {
+	useEnglish(t)
+	m := noProjectModel(t)
+	var sessions []*protocol.SessionInfo
+	for i := range 40 {
+		sessions = append(sessions, idleIn(fmt.Sprintf("agent%02d", i), "/w/a"))
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupNone, true })
+	p := newShortcutsProbe(t, m)
+	m.newSpace("Other")
+	m.setSpace(allSpace)
+	settle := func() {
+		for range 30 {
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	settle()
+	var foot float64
+	var rows []ggui.Found
+	for _, f := range p.FindAll(ggui.RoleButton) {
+		if strings.HasPrefix(f.Label, "agent") && f.Rect.Origin.X < 200 {
+			rows = append(rows, f)
+		}
+		if f.Label == "Other" && f.Rect.Origin.X < 300 {
+			foot = max(foot, f.Rect.Origin.Y)
+		}
+	}
+	scroll := m.chrome.agentScrolls[m.spacesNow().Space]
+	if len(rows) == 0 || foot == 0 || scroll.MaxOffset() < 100 {
+		t.Fatalf("%d rows, the dots at %v, the list scrolls %v:\n%s", len(rows), foot, scroll.MaxOffset(), p.Semantics().String())
+	}
+	x := rows[0].Rect.Origin.X + 20
+	active := m.layout.peekActiveTab()
+	for y := foot + spaceDotsSide/2 - 6; y < foot+spaceDotsSide+spaceDotsFoot; y += 3 {
+		p.Click(ggui.Pt(x, y))
+		p.Frame()
+		if got := m.layout.peekActiveTab(); got != active {
+			t.Fatalf("beside the dots at %v, %v down, a click went to %q", foot, y, got)
+		}
+	}
+
+	from := rows[0].Center()
+	p.Press(from)
+	for i := 1; i <= 10; i++ {
+		p.Move(ggui.Pt(from.X, from.Y+(foot-4-from.Y)*float64(i)/10))
+		p.Frame()
+	}
+	for range 400 {
+		p.Advance(16 * time.Millisecond)
+		p.Frame()
+	}
+	if got, end := scroll.Offset(), scroll.MaxOffset(); got < end-(agentListFoot-spaceDotsCover)-1 {
+		t.Errorf("held at the foot, the row scrolled the list by %v of %v", got, end)
+	}
+	p.Release(ggui.Pt(from.X, foot-4))
+	p.Frame()
 }

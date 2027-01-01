@@ -257,10 +257,10 @@ func renamingRow(content ggui.Widget, pad float64) ggui.Widget {
 // rowReveal keeps the row being renamed in sight: as it opens, and as rows
 // come and go above it, but not as the user scrolls away from it.
 type rowReveal struct {
-	foot float64 // what covers the foot of the list
-	top  float64 // where the list's rows start, scrolled as they are
-	turn int     // the renaming last scrolled to
-	at   float64 // and how far down the rows it was
+	foot listFoot // kept under the row
+	top  float64  // where the list's rows start, scrolled as they are
+	turn int      // the renaming last scrolled to
+	at   float64  // and how far down the rows it was
 }
 
 // rows is w, the list's rows, inside its Scroll.
@@ -284,7 +284,7 @@ func (v *rowReveal) row(w ggui.Widget, turn int) ggui.Widget {
 			return
 		}
 		v.turn, v.at = turn, at
-		dst.RequestReveal(ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+v.foot)))
+		dst.RequestReveal(ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+v.foot.now())))
 	})
 }
 

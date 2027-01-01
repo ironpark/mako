@@ -406,12 +406,16 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 }
 
 // agentsPanel is the sidebar's agents in space i: the heading, the filter,
-// and the list, which fades out at its foot under the dots of the spaces.
+// and the list, which ends and fades out above the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
-	reveal := &rowReveal{foot: 44}
+	// The list ends above the spaces' dots, which float over the foot of the
+	// sidebar (sidebar), staying put as a swipe moves the list.
+	band := func() float64 { return pick(m.spaces().showsDots(), spaceDotsCover, 0) }
+	foot := listFoot(func() float64 { return agentListFoot - band() })
+	reveal := &rowReveal{foot: foot}
 	scroll := &widget.ScrollController{}
 	m.chrome.agentScrolls[i] = scroll
-	opened := &launchReveal{foot: reveal.foot, list: scroll}
+	opened := &launchReveal{foot: foot, list: scroll}
 	listed := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		known, folds := m.sessions.list(), read.Get(m.sessions.Folds)
@@ -433,37 +437,60 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	rows := ggui.Reactive(func() ggui.Widget {
 		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, opened, drags)
 	})
-	// The foot leaves room for the spaces' dots, which float over it
-	// (sidebar), staying put as a swipe moves the list. Fade only when more
-	// rows lie below the viewport; on an opaque sidebar paint a bottom gradient
-	// scrim instead of wrapping the whole list in an offscreen FadeEdges layer,
-	// so avatars and activity dots keep compositor offload active and zero
-	// full-height offscreen textures are allocated.
+	// Fade only when more rows lie below the viewport; on an opaque sidebar
+	// paint a bottom gradient scrim instead of wrapping the whole list in an
+	// offscreen FadeEdges layer, so avatars and activity dots keep compositor
+	// offload active and zero full-height offscreen textures are allocated.
 	spaceCol := ggui.Derived(func(ggui.Read) color.Color {
 		sp, _ := m.spaces().spaceOf(i)
 		return sp.color()
 	})
-	sc := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll)
-	body := surface.Widget(&agentListFade{child: sc, scroll: scroll, space: spaceCol, fade: agentListFadeHeight})
+	sc := skin.Scroll(widget.Padding(widget.Column(reveal.rows(rows), foot.spacer()).Stretch(), 0, 0, 0, 8)).Gutter().Controller(scroll)
+	body := surface.Widget(&agentListFade{child: sc, scroll: scroll, space: spaceCol, foot: foot, below: band})
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
-// agentListFadeHeight stays strictly under rowReveal.foot (44) so rows at rest
-// at the foot of the list sit above the fade band.
-const agentListFadeHeight = 40.0
+// agentListFoot is the room under the last agent at rest, down to the foot of
+// the sidebar. The fade stays agentListFadeGap short of it, so that the rows at
+// rest there sit above the fade.
+const (
+	agentListFoot    = 44.0
+	agentListFadeGap = 4.0
+)
+
+// listFoot is the room under a list's last row, nil for none.
+type listFoot func() float64
+
+// now is the room as it is, with nothing following it.
+func (f listFoot) now() float64 {
+	if f == nil {
+		return 0
+	}
+	return signal.Untrack(f)
+}
+
+// spacer takes the room, in the list.
+func (f listFoot) spacer() ggui.Widget {
+	return ggui.Reactive(func() ggui.Widget { return widget.EmptyBox().Height(f()) })
+}
 
 // agentListFade softens the bottom edge of the agents scroll list whenever more
 // content lies below the viewport. When the sidebar background is opaque (no
 // behind-UI window backdrop), it paints a bottom smoothstep scrim directly over
 // the scrolled content with zero offscreen layers and without occluding
 // compositor-offloaded avatars/dots; when transparent (behind-UI backdrop), it
-// falls back to Canvas.FadeEdges so the backdrop shows through.
+// falls back to Canvas.FadeEdges so the backdrop shows through. The list ends
+// short of the panel's foot by what is below it, and so do its rows, its bar and
+// what is revealed in it.
 type agentListFade struct {
 	child  ggui.Widget
 	scroll *widget.ScrollController
 	space  ggui.Readable[color.Color]
-	fade   float64
+	foot   listFoot
+	below  func() float64
 
+	band   float64
+	fade   float64
 	opaque bool
 	gutter float64
 	bg     color.NRGBA
@@ -472,6 +499,8 @@ type agentListFade struct {
 func (f *agentListFade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	base := color.NRGBAModel.Convert(skin.Sidebar.Resolve(env)).(color.NRGBA)
 	f.opaque = base.A == 0xff
+	f.band = min(f.below(), c.MaxH)
+	f.fade = f.foot() - agentListFadeGap
 	style := env.ScrollStyle()
 	// skin.Scroll always supplies a non-nil scrollbar color (&content.ink), so
 	// its Gutter() always reserves this lane width.
@@ -485,30 +514,25 @@ func (f *agentListFade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		f.bg = bg
 	}
-	return ggui.MeasureWidget(f.child, c, env)
+	within := c
+	within.MaxH -= f.band
+	within.MinH = max(c.MinH-f.band, 0)
+	size := ggui.MeasureWidget(f.child, within, env)
+	size.H += f.band
+	return size
 }
 
 func (f *agentListFade) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !f.opaque {
-		trail := min(f.fade, max(f.scroll.MaxOffset()-f.scroll.Offset(), 0))
-		if trail <= 0 {
-			dst.Paint(f.child, r)
-			return
-		}
-		dst.FadeEdges(r, false, 0, trail, func(dst *ggui.Canvas) {
-			dst.Paint(f.child, r)
-		})
+	r.Size.H = max(r.Size.H-f.band, 0)
+	trail := min(f.fade, r.Size.H, max(f.scroll.MaxOffset()-f.scroll.Offset(), 0))
+	if !f.opaque && trail > 0 {
+		dst.FadeEdges(r, false, 0, trail, func(dst *ggui.Canvas) { dst.Paint(f.child, r) })
 		return
 	}
 	dst.Paint(f.child, r)
-	if dst == nil || dst.Image == nil {
+	if dst == nil || dst.Image == nil || trail <= 0 || r.Size.W <= f.gutter {
 		return
 	}
-	trail := min(f.fade, max(f.scroll.MaxOffset()-f.scroll.Offset(), 0))
-	if trail <= 0 || r.Size.W <= f.gutter || r.Size.H <= 0 {
-		return
-	}
-	trail = min(trail, r.Size.H)
 	strip := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-trail), ggui.Sz(r.Size.W-f.gutter, trail))
 	clip := dst.Clip(strip)
 	if clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
@@ -1020,22 +1044,20 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if !compact {
 		titleText.Weight(ggui.WeightMedium)
 	}
-	head := []ggui.Widget{
-		widget.Expanded(foldedTeam(m, titleText, tag.Folded)),
-	}
+	line := &agentHead{title: foldedTeam(m, titleText, tag.Folded)}
 	if compact {
 		switch {
 		case tag.Where != "":
-			head = append(head, widget.Shrinkable(widget.Box(widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()).MaxWidth(90)))
+			line.tag = widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
 		case tag.Host != "" && !tag.Here:
-			head = append(head, widget.Shrinkable(widget.Box(widget.Row(
+			line.tag = widget.Row(
 				icon(osIcon(tag.OS)).Size(10).Color(skin.ExtraMuted),
 				widget.Shrinkable(widget.Text(tag.Host).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
-			).Gap(3).Align(widget.AlignCenter)).MaxWidth(90)))
+			).Gap(3).Align(widget.AlignCenter)
 		}
 	}
 	printed := ggui.Map(m.sessions.Printed, func(p map[string]time.Time) time.Time { return p[id] })
-	head = append(head, ggui.Reactive(func() ggui.Widget {
+	line.when = ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
 		if left := jobLeftText(m, id); left != nil {
 			return left
@@ -1045,16 +1067,17 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 			return widget.EmptyBox()
 		}
 		return widget.Text(ago(t)).Size(11).Color(skin.ExtraMuted).NoWrap()
-	}))
+	})
 	if key != "" {
-		head = append(head, agentKeyHint(key))
+		line.key = agentKeyHint(key)
 	}
+	var head ggui.Widget = surface.Widget(line)
 	ask := signal.Get(m.overlays.Renaming)
 	editing := ask.inRowOf("", id)
 	if editing {
-		head = []ggui.Widget{widget.Expanded(renameField(m, ask, compact))}
+		head = renameField(m, ask, compact)
 	}
-	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
+	lines := []ggui.Widget{head}
 	if !compact {
 		lines = append(lines, agentMeta(s, tag))
 	}
@@ -1100,9 +1123,107 @@ func rowEnd(end ggui.Widget, buttons int) ggui.Widget {
 	return widget.Box(widget.Row(end).Justify(widget.JustifyEnd).Align(widget.AlignCenter)).Width(rowButtonSize * float64(buttons))
 }
 
+// agentHead is the first line of an agent's row: its title, and at the end
+// its tag, when it last said something and its shortcut. On a line too narrow
+// for all of them the title keeps agentTitleMin, or its own width if less: the
+// tag gives way first, cut and then left out, then the time. The shortcut stays,
+// cut only when it would take more than half the line.
+type agentHead struct {
+	title          ggui.Widget
+	tag, when, key ggui.Widget // nil for none
+
+	parts []agentHeadPart
+}
+
+type agentHeadPart struct {
+	w ggui.Widget
+	r ggui.Rect // from the line's start
+}
+
+// The least widths are at the text's own size, and grow with it.
+const (
+	agentTitleMin = 72.0
+	agentTagMin   = 32.0 // a tag cut shorter says nothing
+	agentTagMax   = 90.0
+	agentHeadGap  = 8.0
+)
+
+// agentHeadTaken is the room a part w wide takes with the gap before it.
+func agentHeadTaken(w float64) float64 { return pick(w > 0, w+agentHeadGap, 0) }
+
+// fitAgentHead divides a line between parts of these natural widths, of text
+// drawn at scale: the room for the tag and for the shortcut, 0 to leave it out,
+// and whether the time is shown. The title has the rest.
+func fitAgentHead(line, title, tag, when, key, scale float64) (tagRoom, keyRoom float64, timed bool) {
+	keyRoom = min(key, max(line/2-agentHeadGap, 0))
+	left := line - agentHeadTaken(keyRoom) - min(title, agentTitleMin*scale)
+	if left < agentHeadTaken(when) {
+		return 0, keyRoom, false
+	}
+	left -= agentHeadTaken(when)
+	full := min(tag, agentTagMax)
+	if room := min(full, left-agentHeadGap); room >= min(full, agentTagMin*scale) {
+		return room, keyRoom, true
+	}
+	return 0, keyRoom, true
+}
+
+func (h *agentHead) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	free := ggui.Constraints{MaxW: math.Inf(1), MaxH: c.MaxH}
+	size := func(w ggui.Widget) ggui.Size {
+		if w == nil {
+			return ggui.Size{}
+		}
+		return ggui.MeasureWidget(w, free, env)
+	}
+	when, key, tag := size(h.when), size(h.key), size(h.tag)
+	title := ggui.MeasureWidget(h.title, ggui.Constraints{MaxW: c.MaxW, MaxH: c.MaxH}, env)
+	tagW, keyW, timed := fitAgentHead(c.MaxW, title.W, tag.W, when.W, key.W, env.TextScale())
+	if !timed {
+		when = ggui.Size{}
+	}
+	cut := func(w ggui.Widget, s ggui.Size, room float64) ggui.Size {
+		switch {
+		case room >= s.W:
+			return s
+		case room <= 0:
+			return ggui.Size{}
+		}
+		return ggui.MeasureWidget(w, ggui.Constraints{MaxW: room, MaxH: c.MaxH}, env)
+	}
+	tag, key = cut(h.tag, tag, tagW), cut(h.key, key, keyW)
+	left := c.MaxW
+	for _, s := range []ggui.Size{tag, when, key} {
+		left -= agentHeadTaken(s.W)
+	}
+	left = max(left, 0)
+	title = ggui.MeasureWidget(h.title, ggui.Constraints{MinW: left, MaxW: left, MaxH: c.MaxH}, env)
+
+	h.parts = h.parts[:0]
+	height := max(title.H, tag.H, when.H, key.H)
+	var x float64
+	put := func(w ggui.Widget, s ggui.Size) {
+		if s.W > 0 {
+			h.parts = append(h.parts, agentHeadPart{w, ggui.Rct(ggui.Pt(x, (height-s.H)/2), s)})
+			x += s.W + agentHeadGap
+		}
+	}
+	put(h.title, title)
+	put(h.tag, tag)
+	put(h.when, when)
+	put(h.key, key)
+	return c.Constrain(ggui.Sz(c.MaxW, height))
+}
+
+func (h *agentHead) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for _, p := range h.parts {
+		dst.Paint(p.w, ggui.Rct(r.Origin.Add(p.r.Origin), p.r.Size))
+	}
+}
+
 // agentKeyHint says in an agent's row the shortcut that goes to it.
 func agentKeyHint(key string) ggui.Widget {
-	return widget.Text(key).Size(11).Color(skin.Muted).NoWrap()
+	return widget.Text(key).Size(11).Color(skin.Muted).NoWrap().Ellipsis()
 }
 
 // agentMeta is a detailed row's second line, from its left edge: where

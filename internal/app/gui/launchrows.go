@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -332,7 +333,7 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 
 // launchReveal scrolls the list to a new session's row as it is opened.
 type launchReveal struct {
-	foot float64 // what covers the foot of the list
+	foot listFoot // kept under the row
 	list *widget.ScrollController
 }
 
@@ -347,13 +348,14 @@ func (v *launchReveal) row(w ggui.Widget, l *launchState, on bool) ggui.Widget {
 		if !on || l == nil || l.revealed {
 			return
 		}
+		foot := v.foot.now()
 		view, ok := dst.ClipBounds()
-		if !ok || view.Size.H < r.Size.H+v.foot {
+		if !ok || view.Size.H < r.Size.H+foot {
 			return // no room to show it in yet
 		}
 		l.revealed = true
 		above := r.Origin.Y - view.Origin.Y
-		below := r.Origin.Y + r.Size.H + v.foot - (view.Origin.Y + view.Size.H)
+		below := r.Origin.Y + r.Size.H + foot - (view.Origin.Y + view.Size.H)
 		switch {
 		case above < 0:
 			v.list.JumpTo(v.list.Offset() + above)
@@ -373,11 +375,11 @@ func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key strin
 	if !compact {
 		title.Weight(ggui.WeightMedium)
 	}
-	head := []ggui.Widget{widget.Expanded(title)}
+	h := &agentHead{title: title}
 	if key != "" {
-		head = append(head, agentKeyHint(key))
+		h.key = agentKeyHint(key)
 	}
-	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
+	lines := []ggui.Widget{surface.Widget(h)}
 	if l := m.sessions.peekLaunch(id); !compact && l != nil {
 		folder := ggui.Map(l.Form, func(f newSession) string { return m.launchFolder(f.NodeID, f.Project) })
 		lines = append(lines, ggui.Reactive(func() ggui.Widget {
