@@ -140,6 +140,11 @@ var (
 
 	// maxUnauthControlPeers bounds concurrent inbound unauthenticated control peers.
 	maxUnauthControlPeers = 64
+
+	// maxPendingInboundControl bounds concurrent candidate inbound control
+	// connections per peer waiting for their opening frameTrustIntro while an
+	// active control session already exists for that peer.
+	maxPendingInboundControl = 4
 )
 
 // Control frame kinds on portControl. Kind 5 is reserved (NodeState travels on portState).
@@ -380,7 +385,8 @@ type Host struct {
 	ctrlMu      sync.Mutex
 	ctrlClosed  bool
 	ctrlPeers   map[PeerID]*ctrlSession
-	ctrlChanged chan struct{} // closed and replaced whenever ctrlPeers gains a session
+	ctrlPending map[PeerID]int // inbound candidates waiting for initial frameTrustIntro
+	ctrlChanged chan struct{}  // closed and replaced whenever ctrlPeers gains a session
 	ctrlDialing map[PeerID]*ctrlDialAttempt
 	hintProbing map[PeerID]*hintProbeFlight
 	peerHints   map[PeerID]string // peer ID -> last probed local host:port hint

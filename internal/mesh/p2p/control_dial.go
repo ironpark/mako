@@ -458,6 +458,10 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 }
 
 func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bool, expectedOld *ctrlSession) (*ctrlSession, error) {
+	return h.installControlWithFrame(target, conn, outbound, expectedOld, nil)
+}
+
+func (h *Host) installControlWithFrame(target PeerID, conn net.Conn, outbound bool, expectedOld *ctrlSession, initial *controlFrame) (*ctrlSession, error) {
 	info, ok := ivnp.ConnInfo(conn)
 	if !ok {
 		return nil, errors.New("p2p: missing IVNP connection metadata")
@@ -480,6 +484,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		outbound:      outbound,
 		preAuthorized: preAuthorized,
 		created:       created,
+		initialFrame:  initial,
 		pingCh:        make(chan struct{}, 1),
 		pongCh:        make(chan struct{}, 1),
 		stateNotify:   make(chan struct{}, 1),

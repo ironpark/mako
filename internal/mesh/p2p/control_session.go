@@ -35,6 +35,11 @@ type stateEnvelope struct {
 	wire int // the bytes it came in
 }
 
+type controlFrame struct {
+	kind    byte
+	payload []byte
+}
+
 type ctrlSession struct {
 	host          *Host
 	remote        PeerID
@@ -43,6 +48,7 @@ type ctrlSession struct {
 	outbound      bool
 	preAuthorized bool
 	created       time.Time
+	initialFrame  *controlFrame // prefetched frameTrustIntro from an inbound replacement candidate
 
 	writeMu sync.Mutex
 	seq     atomic.Uint64
@@ -545,11 +551,21 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	}
 
 	for {
-		sess.applyReadDeadline()
-		kind, payload, err := readFrame(sess.conn)
-		if err != nil {
-			readErr = err
-			return
+		var (
+			kind    byte
+			payload []byte
+			err     error
+		)
+		if sess.initialFrame != nil {
+			kind, payload = sess.initialFrame.kind, sess.initialFrame.payload
+			sess.initialFrame = nil
+		} else {
+			sess.applyReadDeadline()
+			kind, payload, err = readFrame(sess.conn)
+			if err != nil {
+				readErr = err
+				return
+			}
 		}
 		sess.noteReadSuccess(time.Now())
 		switch kind {

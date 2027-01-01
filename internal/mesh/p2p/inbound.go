@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -242,10 +243,81 @@ func (h *Host) acceptControlLoop() {
 				_ = c.Close()
 				return
 			}
-			if _, err := h.installControl(remote, c, false); err != nil {
-				_ = c.Close()
-			}
+			h.acceptInboundControl(remote, c)
 		}(conn)
+	}
+}
+
+// acceptInboundControl admits an inbound portControl stream from remote. When
+// remote already has a live control session, a replacement candidate must send
+// a valid opening frameTrustIntro before superseding it so silent or discarded
+// streams (such as a losing Happy Eyeballs fallback leg) cannot tear down an
+// active session and stall on handshake_timeout.
+func (h *Host) acceptInboundControl(remote PeerID, c net.Conn) {
+	h.ctrlMu.Lock()
+	if h.ctrlClosed {
+		h.ctrlMu.Unlock()
+		_ = c.Close()
+		return
+	}
+	old := h.ctrlPeers[remote]
+	oldAlive := old != nil && !old.isClosed()
+	if !oldAlive {
+		h.ctrlMu.Unlock()
+		if _, err := h.installControl(remote, c, false); err != nil {
+			_ = c.Close()
+		}
+		return
+	}
+	// Preserve immediate deterministic tie-break rejection when our recent
+	// outbound session wins over a simultaneous inbound connection.
+	if old.outbound && time.Since(old.created) < 5*time.Second && h.id < remote {
+		h.sessionWG.Add(1)
+		h.ctrlMu.Unlock()
+		go h.retireConn(c)
+		if h.trust != nil && h.trust.isSettled(remote, old) {
+			old.requestProbe()
+		}
+		return
+	}
+	if h.ctrlPending == nil {
+		h.ctrlPending = map[PeerID]int{}
+	}
+	if h.ctrlPending[remote] >= maxPendingInboundControl {
+		h.ctrlMu.Unlock()
+		_ = c.Close()
+		return
+	}
+	h.ctrlPending[remote]++
+	h.ctrlMu.Unlock()
+
+	defer func() {
+		h.ctrlMu.Lock()
+		if h.ctrlPending[remote] > 1 {
+			h.ctrlPending[remote]--
+		} else {
+			delete(h.ctrlPending, remote)
+		}
+		h.ctrlMu.Unlock()
+	}()
+
+	stopClose := context.AfterFunc(h.hostCtx(), func() { _ = c.Close() })
+	defer stopClose()
+
+	_ = c.SetReadDeadline(time.Now().Add(trustTimeout))
+	kind, payload, err := readFrame(c)
+	_ = c.SetReadDeadline(time.Time{})
+	if err != nil || kind != frameTrustIntro {
+		_ = c.Close()
+		return
+	}
+	var intro trustIntroMsg
+	if json.Unmarshal(payload, &intro) != nil {
+		_ = c.Close()
+		return
+	}
+	if _, err := h.installControlWithFrame(remote, c, false, nil, &controlFrame{kind: kind, payload: payload}); err != nil {
+		_ = c.Close()
 	}
 }
 

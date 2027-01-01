@@ -60,6 +60,9 @@ func (p *plugin) count(n *int, what string, err error) {
 		*n = 0
 		return
 	}
+	if p.m.ctx.Err() != nil {
+		return
+	}
 	*n++
 	if *n >= p.m.lim.Failures {
 		p.kill(fmt.Sprintf("its %s failed %d times in a row, the last with: %v", what, *n, err))
@@ -112,7 +115,7 @@ func (p *plugin) renderAll() {
 	p.mu.Unlock()
 	slices.Sort(keys)
 	for _, key := range keys {
-		if p.rt == nil {
+		if p.rt == nil || p.m.ctx.Err() != nil {
 			return
 		}
 		p.render(key)
@@ -142,7 +145,7 @@ func (p *plugin) renderMatching(scopeKey string, extraKeys ...string) {
 	p.mu.Unlock()
 	slices.Sort(keys)
 	for _, key := range keys {
-		if p.rt == nil {
+		if p.rt == nil || p.m.ctx.Err() != nil {
 			return
 		}
 		p.render(key)
@@ -167,6 +170,9 @@ func (p *plugin) render(key string) {
 	prevInst := p.setActiveInstance(key)
 	out, err := p.invoke("render", false, blockID, stateKey, ctxJSON)
 	p.setActiveInstance(prevInst)
+	if p.m.ctx.Err() != nil {
+		return
+	}
 	var t *uiblock.Tree
 	var over *limitError
 	if err == nil {

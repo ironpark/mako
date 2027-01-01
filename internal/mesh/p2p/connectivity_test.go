@@ -1976,3 +1976,195 @@ func TestSlowHintProbeRetriesControlDial(t *testing.T) {
 		t.Fatalf("dead hint dial took %v, expected prompt failure", elapsed)
 	}
 }
+
+func TestSilentInboundCandidateDoesNotSupersedeActiveControl(t *testing.T) {
+	origTrustTimeout := trustTimeout
+	trustTimeout = 600 * time.Millisecond
+	t.Cleanup(func() { trustTimeout = origTrustTimeout })
+
+	t.Run("silent_candidate_preserves_settled_session", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		server, client := newHost(t), newHost(t)
+		echo(server)
+		letIn(t, server, client)
+		if err := client.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		origSess := server.getControl(client.ID())
+		if origSess == nil || origSess.outbound {
+			t.Fatalf("expected settled inbound session on server, got %+v", origSess)
+		}
+
+		// Simulate a late losing Happy Eyeballs leg that never sends frameTrustIntro.
+		silentConn, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+		if err != nil {
+			t.Fatalf("dial silent candidate: %v", err)
+		}
+		defer silentConn.Close()
+
+		// Wait until server closes the silent candidate at trustTimeout.
+		_ = silentConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 16)
+		if _, rerr := silentConn.Read(buf); rerr == nil {
+			t.Fatal("expected silent inbound candidate to be closed after trustTimeout")
+		}
+		if cur := server.getControl(client.ID()); cur != origSess || origSess.isClosed() {
+			t.Fatalf("silent inbound candidate superseded active session: cur=%p orig=%p closed=%v", cur, origSess, origSess.isClosed())
+		}
+		if err := roundTrip(ctx, client, server, server.Addrs()); err != nil {
+			t.Fatalf("roundTrip after silent candidate: %v", err)
+		}
+		waitFor(t, "pending inbound counter drained", func() bool {
+			server.ctrlMu.Lock()
+			defer server.ctrlMu.Unlock()
+			return server.ctrlPending[client.ID()] == 0
+		})
+	})
+
+	t.Run("silent_candidate_preserves_mid_handshake_session", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		server, client := newHost(t), newHost(t)
+		letIn(t, server, client)
+		client.importPeerHints(ctx, server.ID(), server.Addrs())
+
+		// Leg 1 arrives first and is installed on server before its trustIntro arrives.
+		leg1, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+		if err != nil {
+			t.Fatalf("dial leg1: %v", err)
+		}
+		defer leg1.Close()
+		waitFor(t, "server to install leg1", func() bool {
+			return server.getControl(client.ID()) != nil
+		})
+		leg1Sess := server.getControl(client.ID())
+
+		// Leg 2 (losing fallback leg) arrives silently while leg1 has not sent intro yet.
+		leg2, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+		if err != nil {
+			t.Fatalf("dial leg2: %v", err)
+		}
+		defer leg2.Close()
+		waitFor(t, "server to hold leg2 as pending candidate", func() bool {
+			server.ctrlMu.Lock()
+			defer server.ctrlMu.Unlock()
+			return server.ctrlPending[client.ID()] == 1
+		})
+
+		// Leg 1 completes its trust handshake undisturbed.
+		introBytes, _ := marshalJSONFrame(trustIntroMsg{Seq: 1, Intro: intro{Node: "c-node", Name: "client"}})
+		if err := writeFrame(leg1, frameTrustIntro, introBytes); err != nil {
+			t.Fatalf("leg1 write intro: %v", err)
+		}
+		_ = leg1.SetReadDeadline(time.Now().Add(3 * time.Second))
+		kind, _, err := readFrame(leg1)
+		if err != nil || kind != frameTrustReply {
+			t.Fatalf("leg1 read reply: kind=%d err=%v (leg1 superseded=%v)", kind, err, leg1Sess.superseded.Load())
+		}
+		finalBytes, _ := marshalJSONFrame(trustFinalMsg{Seq: 1, Verdict: verdict{Trusts: true, Gen: 1}})
+		if err := writeFrame(leg1, frameTrustFinal, finalBytes); err != nil {
+			t.Fatalf("leg1 write final: %v", err)
+		}
+		waitFor(t, "server to settle leg1", func() bool {
+			p, ok := server.Peer(client.ID().String())
+			return ok && p.Node == "c-node" && p.Trusts && p.TrustedBy
+		})
+		if cur := server.getControl(client.ID()); cur != leg1Sess {
+			t.Fatalf("leg1 was replaced during handshake: cur=%p want=%p", cur, leg1Sess)
+		}
+	})
+
+	t.Run("real_replacement_with_trust_intro_supersedes", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		server, client := newHost(t), newHost(t)
+		letIn(t, server, client)
+		if err := client.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		origSess := server.getControl(client.ID())
+		if origSess == nil {
+			t.Fatal("expected initial inbound session")
+		}
+
+		// A legitimate replacement immediately sends frameTrustIntro and takes over.
+		repl, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+		if err != nil {
+			t.Fatalf("dial replacement: %v", err)
+		}
+		defer repl.Close()
+		introBytes, _ := marshalJSONFrame(trustIntroMsg{Seq: 1, Intro: intro{Node: "c-new", Name: "client-new"}})
+		if err := writeFrame(repl, frameTrustIntro, introBytes); err != nil {
+			t.Fatalf("repl write intro: %v", err)
+		}
+		_ = repl.SetReadDeadline(time.Now().Add(3 * time.Second))
+		kind, _, err := readFrame(repl)
+		if err != nil || kind != frameTrustReply {
+			t.Fatalf("repl read reply: kind=%d err=%v", kind, err)
+		}
+		finalBytes, _ := marshalJSONFrame(trustFinalMsg{Seq: 1, Verdict: verdict{Trusts: true, Gen: 1}})
+		if err := writeFrame(repl, frameTrustFinal, finalBytes); err != nil {
+			t.Fatalf("repl write final: %v", err)
+		}
+		waitFor(t, "replacement session to supersede origSess", func() bool {
+			cur := server.getControl(client.ID())
+			p, ok := server.Peer(client.ID().String())
+			return cur != nil && cur != origSess && origSess.isClosed() && ok && p.Node == "c-new"
+		})
+	})
+
+	t.Run("excess_silent_candidates_bounded_and_close_unblocks", func(t *testing.T) {
+		// Use a long trustTimeout before creating hosts so Close() unblocking
+		// pending readers is exercised without racing live goroutines on trustTimeout.
+		trustTimeout = 10 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		server, client := newHost(t), newHost(t)
+		letIn(t, server, client)
+		if err := client.Ensure(ctx, server.ID().String(), server.Addrs()); err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		origSess := server.getControl(client.ID())
+
+		var conns []net.Conn
+		defer func() {
+			for _, c := range conns {
+				_ = c.Close()
+			}
+		}()
+		for i := 0; i < maxPendingInboundControl; i++ {
+			c, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+			if err != nil {
+				t.Fatalf("dial candidate %d: %v", i, err)
+			}
+			conns = append(conns, c)
+		}
+		waitFor(t, "pending inbound candidates at cap", func() bool {
+			server.ctrlMu.Lock()
+			defer server.ctrlMu.Unlock()
+			return server.ctrlPending[client.ID()] == maxPendingInboundControl
+		})
+
+		// One more silent candidate beyond the cap must be closed immediately.
+		overflow, err := client.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4244"))
+		if err == nil {
+			_ = overflow.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, rerr := overflow.Read(make([]byte, 16)); rerr == nil {
+				_ = overflow.Close()
+				t.Fatal("overflow silent candidate was not closed")
+			}
+			_ = overflow.Close()
+		}
+		if server.getControl(client.ID()) != origSess {
+			t.Fatal("origSess was disturbed by capped silent candidates")
+		}
+
+		// Closing server must unblock all pending candidate readers promptly.
+		closeStart := time.Now()
+		_ = server.Close()
+		if elapsed := time.Since(closeStart); elapsed > 3*time.Second {
+			t.Fatalf("server.Close took %v while pending inbound candidates were waiting", elapsed)
+		}
+	})
+}

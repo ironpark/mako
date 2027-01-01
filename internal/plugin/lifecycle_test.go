@@ -113,3 +113,43 @@ func TestEnsureBlockedLogsPluginStoppedBlocked(t *testing.T) {
 		t.Fatalf("expected log to contain %q, got:\n%s", "plugin stopped: blocked", got)
 	}
 }
+
+func TestRenderCancellationDuringShutdownDoesNotKillPlugin(t *testing.T) {
+	r := startRig(t, Config{Limits: testLimits})
+	r.write("shut", map[string]string{
+		ManifestName: manifest("shut", nil, ""),
+		"main.js":    block(``, `ui.text("ok")`),
+	})
+	r.state("shut", protocol.PluginReady)
+	p, ok := r.m.plugin("shut")
+	if !ok {
+		t.Fatal("plugin shut missing")
+	}
+	if err := p.do(context.Background(), p.ensure); err != nil {
+		t.Fatalf("initial ensure: %v", err)
+	}
+
+	// Cancel the manager context while the runtime is still active to simulate
+	// daemon shutdown, then run renders past Limits.Failures and verify shutdown
+	// cancellation is never counted as consecutive plugin failures.
+	if err := p.do(context.Background(), func() error {
+		r.cancel()
+		for i := 0; i < r.m.lim.Failures+2; i++ {
+			p.render("ui")
+			p.count(&p.renderFailures, "renders", context.Canceled)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("render under canceled manager ctx: %v", err)
+	}
+	<-r.done
+	p.mu.Lock()
+	failErr := p.failErr
+	p.mu.Unlock()
+	if p.renderFailures != 0 || failErr != "" {
+		t.Fatalf("shutdown cancellation counted as failure: renderFailures=%d failErr=%q", p.renderFailures, failErr)
+	}
+	if got := r.logs.String(); strings.Contains(got, "its renders failed") {
+		t.Fatalf("unexpected plugin stopped log on shutdown cancellation:\n%s", got)
+	}
+}
