@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -34,22 +35,33 @@ func newProjectMCPDaemon(t *testing.T, log *slog.Logger) *Daemon {
 	command, root := fakeAgent(t, "claude")
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{"claude": {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}}}}
 	d := New(cfg, log)
-	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), t.Context(), nil, "/bin/makod"
+	ctx, cancel := context.WithCancel(t.Context())
+	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), ctx, nil, "/bin/makod"
 	d.program = conversationAgent(t, d)
 	if err := d.loadSessions(d.dir); err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	if err := d.projectAgents.messages.load(d.dir); err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	run, err := config.RunDir(d.dir)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+	if err := d.listenAgentMCP(ctx, run); err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	t.Cleanup(d.sessions.closeAll)
+	t.Cleanup(func() {
+		cancel()
+		d.sessions.closeAll()
+		d.waitAllSessionCleanups()
+		d.projectAgents.closeListeners()
+		d.conversations.stopAndWait()
+	})
 	return d
 }
 

@@ -63,8 +63,30 @@ type projectAgents struct {
 	remoteChildren map[string]*remoteChild // recently spawned remote children before peer NodeState catches up
 	stoppedRemote  map[string]time.Time    // remote children explicitly stopped by their parent
 	followedRemote sync.Map                // the remote children being followed, by session ID (followRemoteChild)
+	listeners      []net.Listener
+	listenerWG     sync.WaitGroup
 	codemodeMu     sync.Mutex
 	codemode       *codemode.Runner
+}
+
+func (p *projectAgents) addListener(ln net.Listener) {
+	p.mu.Lock()
+	p.listeners = append(p.listeners, ln)
+	p.mu.Unlock()
+}
+
+// closeListeners closes all agent MCP/CLI listeners synchronously (unlinking
+// their Unix sockets) and waits for their accept loops and active handlers to
+// exit. Safe to call multiple times.
+func (p *projectAgents) closeListeners() {
+	p.mu.Lock()
+	lns := p.listeners
+	p.listeners = nil
+	p.mu.Unlock()
+	for _, ln := range lns {
+		_ = ln.Close()
+	}
+	p.listenerWG.Wait()
 }
 
 type remoteChild struct {
@@ -485,8 +507,13 @@ func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
 	}
 	ln = transport.OwnListener(ln, path)
 	d.projectAgents.socket = path
+	d.projectAgents.addListener(ln)
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
-	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentMCP(ctx, conn) })
+	d.projectAgents.listenerWG.Go(func() {
+		accept.Loop(ctx, ln, d.log, func(conn net.Conn) {
+			d.projectAgents.listenerWG.Go(func() { d.serveAgentMCP(ctx, conn) })
+		})
+	})
 	return nil
 }
 

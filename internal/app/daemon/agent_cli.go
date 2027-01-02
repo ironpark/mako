@@ -261,6 +261,7 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 
 	d.projectAgents.mu.Lock()
 	d.projectAgents.cliSocket = path
+	d.projectAgents.listeners = append(d.projectAgents.listeners, ln)
 	d.projectAgents.mu.Unlock()
 
 	if d.clipTools != "" && d.hookBinary != "" {
@@ -281,7 +282,11 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
 	})
-	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentCLI(ctx, conn) })
+	d.projectAgents.listenerWG.Go(func() {
+		accept.Loop(ctx, ln, d.log, func(conn net.Conn) {
+			d.projectAgents.listenerWG.Go(func() { d.serveAgentCLI(ctx, conn) })
+		})
+	})
 	return nil
 }
 
