@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gosuda.org/ivnp"
+	"gosuda.org/ivnp/controlplane"
 )
 
 type ctrlDialAttempt struct {
@@ -329,10 +330,12 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 		err  error
 	)
 	const (
-		maxNetDBRetries = 2
-		maxHintRetries  = 2
+		maxNetDBExpiredRetries  = 2
+		maxNetDBNotFoundRetries = 6
+		maxHintRetries          = 2
 	)
-	netdbRetries := 0
+	netdbExpiredRetries := 0
+	netdbNotFoundRetries := 0
 	hintRetries := 0
 	for {
 		if existing := h.getControl(target); existing != nil {
@@ -348,11 +351,24 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 			hintRetries++
 			continue
 		}
-		if !isRetryableNetDBLookupErr(err) || netdbRetries >= maxNetDBRetries {
+		if !isRetryableNetDBLookupErr(err) {
 			break
 		}
-		netdbRetries++
-		timer := time.NewTimer(100 * time.Millisecond)
+		var backoff time.Duration
+		if errors.Is(err, controlplane.NetworkDatabaseErrLookupNotFound) {
+			if netdbNotFoundRetries >= maxNetDBNotFoundRetries {
+				break
+			}
+			netdbNotFoundRetries++
+			backoff = time.Duration(netdbNotFoundRetries) * 100 * time.Millisecond
+		} else {
+			if netdbExpiredRetries >= maxNetDBExpiredRetries {
+				break
+			}
+			netdbExpiredRetries++
+			backoff = 100 * time.Millisecond
+		}
+		timer := time.NewTimer(backoff)
 		select {
 		case <-timer.C:
 		case <-dialCtx.Done():
@@ -414,7 +430,8 @@ func (h *Host) finishControlDialLocked(target PeerID, attempt *ctrlDialAttempt, 
 }
 
 func isRetryableNetDBLookupErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "netdb: lookup request expired")
+	return errors.Is(err, controlplane.NetworkDatabaseErrLookupNotFound) ||
+		errors.Is(err, controlplane.NetworkDatabaseErrRequestExpired)
 }
 
 func (h *Host) retireConn(conn net.Conn) {

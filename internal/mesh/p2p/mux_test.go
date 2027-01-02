@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"gosuda.org/ivnp/controlplane"
 )
 
 // TestMuxStreamsExceedIVNPPerPeerCap verifies that two mux-capable peers can
@@ -284,5 +286,26 @@ func TestMuxFallbackForLegacyPeer(t *testing.T) {
 	got, err := io.ReadAll(s)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("legacy echo = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestIsRetryableNetDBLookupErr(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"not_found", controlplane.NetworkDatabaseErrLookupNotFound, true},
+		{"not_found_wrapped", fmt.Errorf("dial foo: %w", controlplane.NetworkDatabaseErrLookupNotFound), true},
+		{"expired", controlplane.NetworkDatabaseErrRequestExpired, true},
+		{"expired_wrapped", fmt.Errorf("dial foo: %w", controlplane.NetworkDatabaseErrRequestExpired), true},
+		{"other", errors.New("connection refused"), false},
+	}
+	for _, tc := range cases {
+		if got := isRetryableNetDBLookupErr(tc.err); got != tc.want {
+			t.Errorf("%s: isRetryableNetDBLookupErr(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
 	}
 }
