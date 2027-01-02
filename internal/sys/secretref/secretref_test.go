@@ -191,8 +191,43 @@ func TestResolveCachesBriefly(t *testing.T) {
 	}
 }
 
-// fakeOp writes an op that records its arguments, one call to a line, and
-// prints secret or fails.
+var fakeOpScript string
+
+func TestMain(m *testing.M) {
+	var dir string
+	if runtime.GOOS != "windows" {
+		var err error
+		dir, err = os.MkdirTemp("", "secretref-fakeop-*")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "secretref TestMain: %v\n", err)
+			os.Exit(1)
+		}
+		fakeOpScript = filepath.Join(dir, "op.sh")
+		const script = "#!/bin/sh\n" +
+			"dir=$(dirname \"$0\")\n" +
+			"printf '%s|' \"$@\" >> \"$dir/calls\"\n" +
+			"echo >> \"$dir/calls\"\n" +
+			"if read -r line; then echo 'stdin was open' >&2; exit 3; fi\n" +
+			"if [ -f \"$dir/delay\" ]; then sleep \"$(cat \"$dir/delay\")\"; fi\n" +
+			"if [ -f \"$dir/fail\" ]; then echo '[ERROR] item not found' >&2; exit 1; fi\n" +
+			"cat \"$dir/secret\"\n"
+		if err := os.WriteFile(fakeOpScript, []byte(script), 0o700); err != nil {
+			_ = os.RemoveAll(dir)
+			fmt.Fprintf(os.Stderr, "secretref TestMain: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	code := m.Run()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
+// fakeOp creates a per-test op symlink pointing at the immutable script written
+// in TestMain (avoiding Linux ETXTBSY races between parallel os.WriteFile and
+// fork/exec), with its arguments logged to log and behavior configured via
+// non-executable files in the same temp directory.
 func fakeOp(t *testing.T, secret string, fail bool, delay time.Duration) (program, log string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -200,24 +235,21 @@ func fakeOp(t *testing.T, secret string, fail bool, delay time.Duration) (progra
 	}
 	dir := t.TempDir()
 	log = filepath.Join(dir, "calls")
-	secretFile := filepath.Join(dir, "secret")
-	if err := os.WriteFile(secretFile, []byte(secret), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte(secret), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\n" +
-		"printf '%s|' \"$@\" >> '" + log + "'\n" +
-		"echo >> '" + log + "'\n" +
-		"if read -r line; then echo 'stdin was open' >&2; exit 3; fi\n"
 	if delay > 0 {
-		script += fmt.Sprintf("sleep %.3f\n", delay.Seconds())
+		if err := os.WriteFile(filepath.Join(dir, "delay"), fmt.Appendf(nil, "%.3f", delay.Seconds()), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if fail {
-		script += "echo '[ERROR] item not found' >&2\nexit 1\n"
-	} else {
-		script += "cat '" + secretFile + "'\n"
+		if err := os.WriteFile(filepath.Join(dir, "fail"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	program = filepath.Join(dir, "op")
-	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+	if err := os.Symlink(fakeOpScript, program); err != nil {
 		t.Fatal(err)
 	}
 	return program, log
