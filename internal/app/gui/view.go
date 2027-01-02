@@ -77,6 +77,7 @@ func window(m *model) ggui.Widget {
 		fileDialogs(m),
 		sshHostDialog(m),
 		tunnelDialog(m),
+		portalDialog(m),
 		// Below the confirmation, which picking a race's winner or installing
 		// an update with unsaved files asks in.
 		raceDialog(m),

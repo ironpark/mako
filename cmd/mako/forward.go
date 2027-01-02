@@ -24,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/sys/portal"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -32,11 +33,16 @@ import (
 
 const forwardCmdUsage = `Usage:
   mako forward [-node <node>] [-session <id>] [-L <spec>...] [-R <spec>...] [-port <port>] [--auto] [--open] [--no-reconnect] [--json] [<node-or-session>]
+  mako forward -L 0:<http-port> --portal <reviewer> <node>
   mako forward ssh-agent [-node <node>] [--no-reconnect] [--json] <session-id>
 
 Forward TCP ports or Unix domain sockets in either direction, auto-detect a
 session's listening port and open it locally, or attach your local SSH agent
 to an already-running remote terminal session without restarting shells.
+
+--portal starts the separately installed Portal CLI for one loopback HTTP
+forward. It publishes a hidden HTTPS endpoint requiring a reviewer credential.
+Use portal auth issue in a private terminal with the printed identity path.
 
 Specs (-L <local>:<remote>, -R <remote>:<local>):
   8080:8080                        TCP loopback port to TCP loopback port
@@ -442,6 +448,7 @@ type forwardMainArgs struct {
 	port        int
 	auto        bool
 	openBrowser bool
+	portal      string
 	noReconnect bool
 	jsonOut     bool
 	pos         []string
@@ -458,6 +465,14 @@ func parseForwardMainArgs(args []string, defaultNodeID string, stderr io.Writer)
 	portFlag := fs.Int("port", 0, "remote session TCP port to forward")
 	autoFlag := fs.Bool("auto", false, "auto-detect listening port in the session")
 	openFlag := fs.Bool("open", false, "open forwarded URL in local browser")
+	var reviewer string
+	fs.Func("portal", "share one HTTP forward via Portal with this credential subject", func(s string) error {
+		if reviewer != "" || !portal.ValidReviewer(s) {
+			return errors.New("expected one non-empty Portal reviewer name")
+		}
+		reviewer = s
+		return nil
+	})
 	noReconnectFlag := fs.Bool("no-reconnect", false, "exit instead of reconnecting when disconnected")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON lines")
 
@@ -468,7 +483,20 @@ func parseForwardMainArgs(args []string, defaultNodeID string, stderr io.Writer)
 	if *portFlag < 0 || *portFlag > 65535 {
 		return forwardMainArgs{}, fmt.Errorf("invalid -port %d (must be 1..65535)", *portFlag)
 	}
+	if reviewer != "" {
+		if len(localSpecs) != 1 || len(remoteSpecs) != 0 || *autoFlag || *portFlag != 0 || *jsonFlag || *openFlag {
+			return forwardMainArgs{}, errors.New("--portal requires exactly one -L without -R, --auto, --port, --json or --open")
+		}
+		spec, err := parseForwardSpec(localSpecs[0], true)
+		if err != nil {
+			return forwardMainArgs{}, err
+		}
+		if spec.listen.isUnix() || spec.dial.isUnix() || spec.listen.host != "127.0.0.1" || (spec.dial.host != "" && spec.dial.host != "127.0.0.1") {
+			return forwardMainArgs{}, errors.New("--portal requires a loopback TCP forward such as -L 0:3000")
+		}
+	}
 	return forwardMainArgs{
+		portal:      reviewer,
 		nodeRef:     strings.TrimSpace(*nodeFlag),
 		sessionID:   strings.TrimSpace(*sessionFlag),
 		localSpecs:  localSpecs,
@@ -971,8 +999,12 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 			return lerr
 		}
 		addCleanup(cleanup)
-		stopLn := context.AfterFunc(runCtx, func() { _ = ln.Close() })
-		addCleanup(func() { stopLn() })
+		// Hold the port until Portal has exited, so it cannot be reused
+		// while the public tunnel is shutting down.
+		if parsed.portal == "" {
+			stopLn := context.AfterFunc(runCtx, func() { _ = ln.Close() })
+			addCleanup(func() { stopLn() })
+		}
 
 		if localTarget && !spec.listen.isUnix() && !spec.dial.isUnix() && localPort == spec.dial.port {
 			checkSpec := spec
@@ -1002,7 +1034,13 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 		dialEp := spec.dial
 		wg.Go(func() {
 			serveLocalForwardListener(runCtx, ln, cm, nodeID, dialEp, !parsed.noReconnect, backoffBase, out)
+			if parsed.portal != "" {
+				cancelRun()
+			}
 		})
+		if parsed.portal != "" {
+			return portal.Run(runCtx, localAddr, parsed.portal, stdout, stderr, nil)
+		}
 	}
 
 	// 3. Explicit -R remote listeners (with initial bind verification and reconnect supervision).

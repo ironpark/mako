@@ -46,6 +46,8 @@ Usage:
                                      wait for a session to exit and return its exit status
   mako forward [-node <node>] [-session <id>] [-L <spec>...] [-R <spec>...] [-port <p>] [--auto] [--open] [--no-reconnect] [--json] [<node-or-session>]
                                      forward TCP ports or Unix sockets, or auto-detect and open a session port
+  mako forward -L 0:<http-port> --portal <reviewer> <node>
+                                     share a forwarded HTTP app using the optional Portal CLI
   mako forward ssh-agent [-node <node>] [--no-reconnect] [--json] <session-id>
                                      attach local SSH_AUTH_SOCK to a live session without restarting shells
   mako resume <session-id> [-attach]

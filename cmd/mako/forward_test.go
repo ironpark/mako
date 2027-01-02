@@ -45,6 +45,23 @@ func shortCLISockDir(t *testing.T) string {
 	return t.TempDir()
 }
 
+func TestPortalForwardScope(t *testing.T) {
+	args := []string{"-L", "0:3000", "--portal", "alice", "buildbox"}
+	if _, err := parseForwardMainArgs(args, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{
+		{"-L", "0:/tmp/app.sock"}, {"-L", "0:example.org:80"},
+		{"-L", "0.0.0.0:8080:127.0.0.1:3000"}, {"--auto"},
+		{"-L", "0:80", "-L", "0:81"}, {"-L", "0:80", "-R", "0:81"},
+		{"-L", "0:80", "--json"}, {"-L", "0:80", "--portal", "bob"},
+	} {
+		if _, err := parseForwardMainArgs(append([]string{"--portal", "alice"}, bad...), "", io.Discard); err == nil {
+			t.Errorf("unexpectedly accepted %v", bad)
+		}
+	}
+}
+
 func TestParseForwardSpecAllCombinations(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

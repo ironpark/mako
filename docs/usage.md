@@ -352,7 +352,42 @@ mako client action --client <id|name> focus-window  # bring a specific desktop w
 Agents with the built-in Mako MCP server enabled also receive `list_clients`
 and `trigger_client_action` tools, governed by the same opt-in check.
 
+### Share a forwarded web app with Portal
+
+Install the [Portal CLI](https://github.com/gosuda/portal-tunnel) on the
+machine running `mako forward`. For example, to share the HTTP app listening
+on port 3000 on `buildbox` without adding a reviewer to your mesh:
+
+```sh
+mako forward -L 0:3000 --portal alice buildbox
+```
+
+The OS assigns a free local loopback port. Portal publishes an unlisted
+HTTPS address with credential authentication and MITM blocking. Only use
+this for an app you intend to share, never a daemon or admin interface.
+Check that anonymous access redirects to login and that the local forward
+serves the expected app. In a private terminal, substitute the granted
+hostname (no scheme) and the temporary identity path printed by mako:
+
+```sh
+portal auth issue HOST --identity-path PATH --subject alice --expires 1h
+```
+
+Unset `IDENTITY_JSON` in the issuing terminal. Send only the redeem URL
+privately: anyone holding it can reuse it until expiry. Keep the command
+running; Ctrl+C stops the preview and forward and removes the temporary
+identity. The remote app keeps running. Ordinary forwards do not use Portal.
+
 ## The desktop app
+
+In the sidebar's forwarded ports menu, choose **Share via Portal…** on
+an HTTP forward. Enter a reviewer name and choose a lifetime (15 minutes
+to 24 hours). When Portal is ready, reopen the menu and choose **Copy
+Portal invite**. Send it privately: this link is a bearer credential, not
+proof of the recipient's identity. **Stop sharing** keeps the local forward
+open. Expiry, stopping the forward or closing the window also ends sharing.
+One preview per window can run at a time. Install the `portal` CLI on
+the desktop app's PATH first.
 
 `mako-gui` is a window onto the mesh:
 
