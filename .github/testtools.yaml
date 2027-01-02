@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.6.0/schemas/testtools.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.7.0/schemas/testtools.schema.json
 # Mako repository configuration for github.com/ggstaxx/tools (testfast & testimpact).
 version: 1
 
@@ -55,10 +55,17 @@ deps:
         - internal/plugin
         - internal/plugin/builtin
         - internal/plugin/hostapi
+    - match:
+        - internal/app/gui/settings_index.go
+      packages:
+        - internal/app/gui
 
 tests:
+  spot_percent: 5
   always_all:
     - e2e/...
     - internal/sys/makoenv
     - internal/wire/apicatalog
+  no_split:
+    - e2e/core
   default_uncertain: true

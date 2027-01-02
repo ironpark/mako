@@ -66,7 +66,7 @@ jobs:
           if grep -qx 'packages=none' "$RUNNER_TEMP/scope.out"; then
             echo "tia=off" >> "$GITHUB_OUTPUT"
           else
-            echo "tia=shadow" >> "$GITHUB_OUTPUT"
+            echo "tia=spot" >> "$GITHUB_OUTPUT"
           fi
       - id: find
         env:
@@ -100,7 +100,7 @@ jobs:
         with:
           build: linux
           save: 'true'
-      - uses: ggstaxx/tools@v0.6.0
+      - uses: ggstaxx/tools@v0.7.0
 
       - name: Check formatting
         run: |
@@ -210,8 +210,9 @@ jobs:
           GOOS=windows go vet -tags mutation_gate ./internal/app/daemon
           GOOS=windows go build ./cmd/...
 
-  # Compute the TIA test plan once per PR (in shadow mode by default) using an
-  # exact-base-SHA cache lookup; any miss or failure falls open to full tests.
+  # Compute the TIA test plan once per PR (in spot mode by default, using
+  # embedded schema 5 BaseGraph snapshots for zero-worktree planning); any
+  # cache miss or incompatibility fails open to full tests.
   plan:
     needs: scope
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.tia != 'off' && needs.scope.outputs.packages != 'none' }}
@@ -225,7 +226,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.6.0
+      - uses: ggstaxx/tools@v0.7.0
 
       - id: cache-key
         env:
@@ -236,7 +237,8 @@ jobs:
           set -euo pipefail
           goversion=$(go env GOVERSION)
           goexp=$(go env GOEXPERIMENT)
-          base_prefix="tia-v5-linux-amd64-${goversion}-cgo0-${goexp}-"
+          # tia-v6- corresponds to ggstaxx/tools v0.7.0 (indexfmt schema 5 / BaseGraph).
+          base_prefix="tia-v6-linux-amd64-${goversion}-cgo0-${goexp}-"
           echo "exact_prefix=${base_prefix}${BASE_SHA}-" >> "$GITHUB_OUTPUT"
           echo "fallback_prefix=${base_prefix}" >> "$GITHUB_OUTPUT"
 
@@ -273,6 +275,14 @@ jobs:
             -summary "$GITHUB_STEP_SUMMARY" \
             "${index_args[@]}" \
             "${pkgs[@]}"
+          {
+            echo '<details><summary>Test selection by package</summary>'
+            echo
+            echo '```text'
+            testimpact explain -plan "$RUNNER_TEMP/tia-plan/plan.json" "${index_args[@]}" || true
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -292,7 +302,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.6.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        with:
+          suite: daemon
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -304,6 +317,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TESTFAST_CACHE: ${{ runner.temp }}/testfast-cache/timings.json
           TIA_MODE: ${{ needs.scope.outputs.tia }}
           TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh daemon
@@ -320,7 +334,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.6.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        with:
+          suite: gui
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -332,6 +349,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TESTFAST_CACHE: ${{ runner.temp }}/testfast-cache/timings.json
           TIA_MODE: ${{ needs.scope.outputs.tia }}
           TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh gui
@@ -348,7 +366,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.6.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        with:
+          suite: other
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -360,6 +381,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TESTFAST_CACHE: ${{ runner.temp }}/testfast-cache/timings.json
           TIA_MODE: ${{ needs.scope.outputs.tia }}
           TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh other
@@ -402,12 +424,20 @@ jobs:
         with:
           build: race
           save: 'true'
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        with:
+          suite: race
 
       - name: Test concurrent packages with race detector
         env:
           CGO_ENABLED: '1'
         run: |
-          go test -race -short -count=1 \
+          testfast -j 4 -race -short -count=1 \
+            -cache "$RUNNER_TEMP/testfast-cache/timings.json" \
+            -title "race" \
+            -gha-annotations \
+            -summary "$GITHUB_STEP_SUMMARY" \
             ./pkg/... \
             ./internal/wire/... \
             ./internal/sys/... \

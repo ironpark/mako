@@ -87,7 +87,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.6.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.7.0 "$@"
   fi
 }
 
@@ -95,11 +95,14 @@ run_testimpact() {
   if command -v testimpact >/dev/null 2>&1; then
     testimpact "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testimpact@v0.6.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testimpact@v0.7.0 "$@"
   fi
 }
 
-args=(-j "${TESTFAST_JOBS:-4}" -count=1 -title "test-$shard")
+args=(-j "${TESTFAST_JOBS:-4}" -count=1 -title "${TESTFAST_TITLE:-test-$shard}")
+if [ -n "${TESTFAST_CACHE:-}" ]; then
+  args+=(-cache "$TESTFAST_CACHE")
+fi
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
   args+=(-gha-annotations)
 fi
@@ -119,9 +122,15 @@ fi
 if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
   events_file=$(mktemp "${TMPDIR:-/tmp}/testfast-events-${shard}-XXXXXX.jsonl")
   trap 'rm -f "$events_file"' EXIT
-  args+=(-events "$events_file")
+  shadow_run_args=(-j "${TESTFAST_JOBS:-4}" -count=1 -retry 0 -no-cache -plan "$tia_plan" -events "$events_file" -title "${TESTFAST_TITLE:-test-$shard}")
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    shadow_run_args+=(-gha-annotations)
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    shadow_run_args+=(-summary "$GITHUB_STEP_SUMMARY")
+  fi
   set +e
-  run_testfast "${args[@]}" "${pkgs[@]}"
+  run_testfast "${shadow_run_args[@]}" "${pkgs[@]}"
   rc=$?
   set -e
   if [ -f "$events_file" ]; then

@@ -13,7 +13,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test test-fast test-homun-inject homun-gen-check mutation-gate fmt vet gui-vet hooks proto i18n-check gui-doctor clean
+.PHONY: build app dev test test-fast test-impact test-homun-inject homun-gen-check mutation-gate fmt vet gui-vet hooks proto i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -53,14 +53,20 @@ test:
 # out by how long each took the last time. ARGS takes its flags and packages:
 # make test-fast ARGS="-race ./internal/app/daemon".
 # Override TESTFAST=testfast when testfast is already on PATH.
-TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.6.0
+TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.7.0
+TESTIMPACT ?= go run github.com/ggstaxx/tools/cmd/testimpact@v0.7.0
 
 test-fast:
 	$(TESTFAST) $(ARGS)
 
+# test-impact runs only tests affected by local changes using ggstaxx/tools v0.7.0.
+# ARGS takes testimpact run flags (e.g. make test-impact ARGS="-depth 1 -json").
+test-impact:
+	$(TESTIMPACT) run $(ARGS)
+
 # test-homun-inject runs homun overlay-injected crash-consistency DST suites.
-# Override HOMUN_CLI=homun when homun v0.17.0+ is already on PATH.
-HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.17.0
+# Override HOMUN_CLI=homun when homun v0.18.0+ is already on PATH.
+HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.18.0
 
 homun-gen-check:
 	$(HOMUN_CLI) gen -check -dir=./internal/wire/uiblock

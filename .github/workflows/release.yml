@@ -201,14 +201,21 @@ jobs:
         with:
           version: ${{ needs.prepare.outputs.go_version }}
           build: linux
+      - uses: ggstaxx/tools@v0.7.0
       - name: Run unit tests
         env:
           CGO_ENABLED: '0'
           GO111MODULE: 'on'
+          GOFLAGS: '-mod=readonly'
           GOPROXY: ${{ needs.prepare.outputs.goproxy }}
           GOSUMDB: ${{ needs.prepare.outputs.gosumdb }}
           GOTOOLCHAIN: go${{ needs.prepare.outputs.go_version }}
-        run: bash .github/test-root.sh -mod=readonly -short
+        run: |
+          testfast -j 4 -short -count=1 \
+            -title "release-test" \
+            -gha-annotations \
+            -summary "$GITHUB_STEP_SUMMARY" \
+            ./...
 
   # Builds standalone headless CLI (mako), daemon (makod), and session core (mako-core)
   # archives across Linux, macOS, and Windows (amd64 and arm64).

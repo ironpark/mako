@@ -1078,11 +1078,7 @@ func TestSaveHostChecksFloodfillsBesideARelativeCertificate(t *testing.T) {
 // fails. (That Settings reads no relative path is held in config's
 // WithoutRelativeFiles tests: it checks no signature to tell here.)
 func TestSaveHostLeavesRelativeFloodfillsToTheDaemon(t *testing.T) {
-	wd, _ := os.Getwd()
-	t.Cleanup(func() { os.Chdir(wd) })
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(t.TempDir())
 	tampered := meshRouterInfo(t, 42)
 	tampered[len(tampered)-1] ^= 1 // its signature fails
 	if err := os.WriteFile("seed.dat", tampered, 0o600); err != nil {
@@ -1245,11 +1241,7 @@ func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 // A reseed certificate is always a path: one relative without an extension
 // is the daemon's to read too.
 func TestSaveHostLeavesARelativeCertificateWithoutAnExtension(t *testing.T) {
-	wd, _ := os.Getwd()
-	t.Cleanup(func() { os.Chdir(wd) })
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(t.TempDir())
 	cfg := config.Config{Name: "mbp", P2P: config.P2P{Mesh: config.Mesh{NetID: 42,
 		ReseedURLs: []string{"https://seed.example/i2pseeds.su3?netid=42"}, ReseedCerts: []string{"CompanyCA"}}}}
 	d := draftFrom(&cfg)
