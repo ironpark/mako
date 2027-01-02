@@ -2635,6 +2635,22 @@ func (g *pluginGraphCanvas) nextNodeInDirection(cur string, key ggui.KeyboardKey
 }
 
 func (g *pluginGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		mode, wasMoved, dragID := g.dragMode, g.moved, g.dragNodeID
+		g.dragMode = graphDragNone
+		g.dragNodeID = ""
+		g.moved = false
+		if g.state != nil {
+			g.state.draggingID = ""
+			if mode == graphDragNode && wasMoved && dragID != "" && g.findNode(dragID) != nil {
+				if _, ok := g.state.layout.pos[dragID]; ok {
+					g.state.layout = refreshGraphBounds(g.state.layout)
+				}
+			}
+		}
+		ggui.Invalidate(g.env)
+		return g.Pointer(ev, nil)
+	}
 	noteWheelZoom(g.env, ev, g.state, true)
 	if g.IsInert() {
 		return false

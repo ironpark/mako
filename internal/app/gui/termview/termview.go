@@ -1093,6 +1093,18 @@ func (t *View) HandlePointer(ev ggui.PointerEvent) bool {
 			}
 		}
 		return true
+	case ggui.PointerCancel:
+		if t.grabbed {
+			t.grabbed = false
+			t.reportMouse(input.MouseActionRelease, t.grabBtn, true, ev.Pos, ev.Mods, false)
+			return true
+		}
+		if t.selecting {
+			t.selecting = false
+			t.conn.selectRelease(t.lastDrag)
+			return true
+		}
+		return false
 	case ggui.PointerMove:
 		t.hoverLink(pc, ev.Mods)
 		// Motion without a button is reported only in any-event mode, which

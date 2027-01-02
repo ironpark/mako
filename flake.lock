@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798796450,
-        "narHash": "sha256-xnQHxW/zo/GqGyff2FylfDqV8r4thc4CnNhJhwEzdbk=",
+        "lastModified": 1798867725,
+        "narHash": "sha256-aa/sknwGL2BYmnp9BjSs7gyXj6QmOXwk133dE5vAYDc=",
         "owner": "ironpark",
         "repo": "ggui",
-        "rev": "6cf42c4cecc2bcfb5ef349e8597e7769af4c0a5b",
+        "rev": "cf61594c2b472c9577a72a1aaa31a121c7bc6273",
         "type": "github"
       },
       "original": {

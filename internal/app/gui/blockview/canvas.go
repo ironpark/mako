@@ -602,6 +602,11 @@ func pointCubicDist(pt, p0, c1, c2, p1 ggui.Point) float64 {
 }
 
 func (p *pluginCanvasWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		p.dragging = false
+		p.moved = false
+		return p.Pointer(ev, nil)
+	}
 	noteWheelZoom(p.env, ev, p.state, p.zoomEnabled)
 	if p.IsInert() {
 		return false

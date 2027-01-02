@@ -1337,7 +1337,7 @@ func (e *Editor) HandlePointer(ev ggui.PointerEvent) bool {
 			e.input.Select(e.dragFrom, e.offsetAt(ev.Pos))
 		}
 		return true
-	case ggui.PointerUp:
+	case ggui.PointerUp, ggui.PointerCancel:
 		e.dragFrom = -1
 		return true
 	case ggui.PointerScroll:

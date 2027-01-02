@@ -474,3 +474,20 @@ func TestTheEditorAsksForTheColoursOfWhatShows(t *testing.T) {
 		t.Fatalf("at the end it asks for %+v of %d", last, len(text))
 	}
 }
+
+func TestEditorPointerCancelClearsDragState(t *testing.T) {
+	v := ggui.State("alpha beta gamma")
+	e := New(v, defaultStyle)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(400, 120))
+	defer p.Close()
+	p.Frame()
+
+	e.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(e.textX+4, e.rect.Origin.Y+4)})
+	if e.dragFrom < 0 {
+		t.Fatal("expected PointerDown to start selection drag")
+	}
+	e.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerCancel, Button: ggui.MouseButtonLeft})
+	if e.dragFrom != -1 {
+		t.Fatalf("expected PointerCancel to clear dragFrom, got %d", e.dragFrom)
+	}
+}

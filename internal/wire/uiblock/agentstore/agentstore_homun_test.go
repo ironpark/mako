@@ -1754,6 +1754,7 @@ func TestAgentStoreParallelLinearizabilityHomun(t *testing.T) {
 				hasRule,
 				blockPropsRule,
 			},
+			UseSyncTest: true,
 			AfterStep: func(t *homun.T, _ *parSUT, m parModel) {
 				s1N := m.sessionCount("s1")
 				s2N := m.sessionCount("s2")
@@ -1776,7 +1777,6 @@ func TestAgentStoreParallelLinearizabilityHomun(t *testing.T) {
 		CloneModel:       cloneParModel,
 		EqualModel:       equalParModel,
 		HashModel:        hashParModel,
-		UseSyncTest:      true,
 		FinalSnapshot: func(sut *parSUT) func(parModel) error {
 			synctest.Wait()
 

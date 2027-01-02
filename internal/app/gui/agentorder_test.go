@@ -156,20 +156,25 @@ func tabTo(t *testing.T, p *ggui.Probe, name string) {
 	t.Fatalf("Tab does not reach %s", name)
 }
 
-// Focus goes with the row the keyboard moves, so that it moves on, whether
-// on the row or its menu.
+// Focus goes with the row the keyboard moves, so that it moves on — including
+// after opening and dismissing its context menu via Shift+F10 and Escape.
 func TestAgentKeepsMovingByKeyboard(t *testing.T) {
-	for _, stop := range []string{"ant", Tf("%s actions", "ant")} {
-		t.Run(stop, func(t *testing.T) { testAgentKeepsMoving(t, stop) })
-	}
+	t.Run("row", func(t *testing.T) { testAgentKeepsMoving(t, false) })
+	t.Run("after_context_menu", func(t *testing.T) { testAgentKeepsMoving(t, true) })
 }
 
-func testAgentKeepsMoving(t *testing.T, stop string) {
+func testAgentKeepsMoving(t *testing.T, openMenuFirst bool) {
 	m := newShortcutsTestModel(t)
 	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat"))
 	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
 	p := newShortcutsProbe(t, m)
-	tabTo(t, p, stop)
+	tabTo(t, p, "ant")
+	if openMenuFirst {
+		p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+		p.Frame()
+		p.Type(ggui.Mods{}, ggui.KeyEscape)
+		p.Frame()
+	}
 	for _, step := range []struct {
 		chord string
 		want  []string

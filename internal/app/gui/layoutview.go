@@ -1045,6 +1045,9 @@ func (c *chipPress) HandlePointer(ev ggui.PointerEvent) bool {
 			return true
 		}
 		return false
+	case ggui.PointerCancel:
+		c.m.layout.releaseChip(c.key)
+		return true
 	case ggui.PointerTap:
 		if ev.Button == ggui.MouseButtonLeft && c.onTap != nil {
 			c.onTap()

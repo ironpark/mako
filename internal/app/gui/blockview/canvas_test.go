@@ -268,3 +268,20 @@ func TestPluginCanvasHitTestAndSemanticsClippedToViewport(t *testing.T) {
 		t.Fatalf("expected visible portion click to emit clipped-right, got %v", hits)
 	}
 }
+
+func TestPluginCanvasPointerCancelClearsDragEvenWhenInert(t *testing.T) {
+	w := &pluginCanvasWidget{
+		state:      &canvasViewState{zoom: 1},
+		panEnabled: true,
+	}
+	w.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(10, 10)})
+	w.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDrag, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(30, 30)})
+	if !w.dragging || !w.moved {
+		t.Fatalf("expected active drag before cancel: dragging=%v moved=%v", w.dragging, w.moved)
+	}
+	w.SetInert(true)
+	w.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerCancel, Button: ggui.MouseButtonLeft})
+	if w.dragging || w.moved || w.Pressed {
+		t.Fatalf("expected PointerCancel while inert to clear drag state: dragging=%v moved=%v pressed=%v", w.dragging, w.moved, w.Pressed)
+	}
+}

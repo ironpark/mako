@@ -10,8 +10,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261231185224-ec57302d1316 h1:TTMT8Qg6fMfWv6HyGC3Gmr0vhL1NDrsXRRDEJ8euTjk=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261231185224-ec57302d1316/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20270102122131-26d31babc0a1 h1:Uo8Cz7oP3NA6eRoHGS0nu23VpDXuKdQxDPqwm1HBuQo=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20270102122131-26d31babc0a1/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
 github.com/cenkalti/backoff v2.2.1+incompatible h1:tNowT99t7UNflLxfYYSlKYsBpXdEet03Pg2g16Swow4=
 github.com/cenkalti/backoff v2.2.1+incompatible/go.mod h1:90ReRw6GdpyfrHakVjL/QHaoyV4aDUVVkXQJJJ3NXXM=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
@@ -60,8 +60,8 @@ github.com/ironpark/ggrep v0.10.0 h1:noSLwrhTvPvypRnc5BpoI0FhaaG/GCVA5KV2TrX8ggE
 github.com/ironpark/ggrep v0.10.0/go.mod h1:JrBOvYURkHnppm24RJLyc04VXnZsmJAKmO+z3rtadto=
 github.com/ironpark/gostty v0.2.0 h1:CLp+5v2+oLy9K3x3p5/PYt+sjI/ZG94aafRXDUh+bnU=
 github.com/ironpark/gostty v0.2.0/go.mod h1:YqbXLZjWWzx5yGHHff9Cwp1IXHMnTy4Ef2Pu+IO6hpo=
-github.com/ironpark/homun v0.17.0 h1:rR+625Jl0DXq9uCpxcSfS/2BuOYfdPMQjHwW0oEED34=
-github.com/ironpark/homun v0.17.0/go.mod h1:9nU0G+83QVNIdiuObS5MezPN37cqVbGhhs5cFnwIUNk=
+github.com/ironpark/homun v0.18.0 h1:DM4fs6pcWmrzUwXEmWf7SIlwgXA7bIIItGljFM/fEUw=
+github.com/ironpark/homun v0.18.0/go.mod h1:9nU0G+83QVNIdiuObS5MezPN37cqVbGhhs5cFnwIUNk=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
 github.com/ironpark/qngg v0.14.0 h1:pY2vU6Hddbh2oEmYZAzQ4gSP58HeW+310ZZklGY20D8=
@@ -149,8 +149,8 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/warnings.v0 v0.1.2 h1:wFXVbFY8DY5/xOe1ECiWdKCzZlxgshcYVNkBHstARME=
 gopkg.in/warnings.v0 v0.1.2/go.mod h1:jksf8JmL6Qr/oQM2OXTHunEvvTAsrWBLb6OOjuVWRNI=
-gosuda.org/ivnp v0.21.0 h1:1eBzdJkLtSMKsnxKyl/4nqzigusMPYZcEItu4k1GunA=
-gosuda.org/ivnp v0.21.0/go.mod h1:sKFQpszH8sym/iAZ8oq2/2Mfu6EW8gv2EFgIgNbHBJE=
+gosuda.org/ivnp v0.21.2 h1:5QUiKH2nsnE31NoAgeuKStYPSoJoHw0C+fMn+i7KAcI=
+gosuda.org/ivnp v0.21.2/go.mod h1:sKFQpszH8sym/iAZ8oq2/2Mfu6EW8gv2EFgIgNbHBJE=
 modernc.org/libc v1.83.1 h1:E1M+ON6QZgxbiZ9M5vjMgwnX5oEtsqKHcqXsSPkjzKs=
 modernc.org/libc v1.83.1/go.mod h1:KotfnXaTOLruHBR7QI7fWTth4qT5W8eE3adLdEk+Y1Q=
 modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=

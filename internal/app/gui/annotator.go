@@ -521,6 +521,13 @@ func (a *annotator) pointer(ev ggui.PointerEvent) bool {
 		a.dragTo(ev, v) // a quick drag is let go of further than it was seen
 		a.release(d)
 		return true
+	case ggui.PointerCancel:
+		d := a.drag
+		a.drag = nil
+		if d != nil {
+			a.repaint()
+		}
+		return d != nil && !d.pan
 	case ggui.PointerTap:
 		if ev.Button == ggui.MouseButtonLeft && signal.Peek(a.tool) == toolSelect && a.doubleTap(ev.Pos) {
 			if it, ok := a.itemAt(ev.Pos, func(it annotate.Item) bool { return isComment(it) || isText(it) }); ok {

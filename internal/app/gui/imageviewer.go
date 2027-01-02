@@ -300,6 +300,13 @@ func (v *imageCanvas) CaptureDrag() bool { return true }
 func (v *imageCanvas) CaptureTouchDrag() bool { return v.annotator != nil }
 
 func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		v.dragged = false
+		if v.annotator != nil {
+			v.annotator.pointer(ev)
+		}
+		return v.Pointer(ev, nil)
+	}
 	if v.annotator != nil && v.annotator.pointer(ev) {
 		return v.Pointer(ev, nil)
 	}

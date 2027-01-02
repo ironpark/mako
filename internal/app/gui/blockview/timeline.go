@@ -487,6 +487,11 @@ func (t *pluginTimelineWidget) hitTestSpan(pt ggui.Point) string {
 }
 
 func (t *pluginTimelineWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		t.dragging = false
+		t.moved = false
+		return t.Pointer(ev, nil)
+	}
 	noteWheelZoom(t.env, ev, t.state, true)
 	if t.IsInert() {
 		return false
