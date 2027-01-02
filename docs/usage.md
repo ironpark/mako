@@ -380,6 +380,15 @@ identity. The remote app keeps running. Ordinary forwards do not use Portal.
 
 ## The desktop app
 
+In the sidebar's forwarded ports menu, choose **Share via Portal…** on
+an HTTP forward. Enter a reviewer name and choose a lifetime (15 minutes
+to 24 hours). When Portal is ready, reopen the menu and choose **Copy
+Portal invite**. Send it privately: this link is a bearer credential, not
+proof of the recipient's identity. **Stop sharing** keeps the local forward
+open. Expiry, stopping the forward or closing the window also ends sharing.
+One preview per window can run at a time. Install the `portal` CLI on
+the desktop app's PATH first.
+
 `mako-gui` is a window onto the mesh:
 
 - **Sidebar.** Projects and their sessions, with each session's host,

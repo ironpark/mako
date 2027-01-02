@@ -24,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/sys/portal"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -466,7 +467,7 @@ func parseForwardMainArgs(args []string, defaultNodeID string, stderr io.Writer)
 	openFlag := fs.Bool("open", false, "open forwarded URL in local browser")
 	var reviewer string
 	fs.Func("portal", "share one HTTP forward via Portal with this credential subject", func(s string) error {
-		if reviewer != "" || s == "" || strings.ContainsAny(s, ", \t\r\n") || strings.HasPrefix(s, "-") {
+		if reviewer != "" || !portal.ValidReviewer(s) {
 			return errors.New("expected one non-empty Portal reviewer name")
 		}
 		reviewer = s
@@ -1038,7 +1039,7 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 			}
 		})
 		if parsed.portal != "" {
-			return runPortalPreview(runCtx, localAddr, parsed.portal, stdout, stderr)
+			return portal.Run(runCtx, localAddr, parsed.portal, stdout, stderr, nil)
 		}
 	}
 
@@ -1076,38 +1077,6 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 	default:
 		return nil
 	}
-}
-
-func runPortalPreview(ctx context.Context, addr, reviewer string, stdout, stderr io.Writer) error {
-	dir, err := os.MkdirTemp("", "mako-portal-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	identity := filepath.Join(dir, "identity.json")
-	cmd := exec.CommandContext(ctx, "portal", "expose", addr, "--hide", "--ban-mitm",
-		"--auth", "credential", "--auth-allow", reviewer, "--identity-path", identity, "--exit-on-stdin-eof")
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	// Portal's inline identity takes precedence over --identity-path.
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(key, "IDENTITY_JSON") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	// EOF stops the tunnel even if mako exits without running its cleanup.
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	cmd.Cancel = in.Close
-	cmd.WaitDelay = 5 * time.Second
-	fmt.Fprintf(stderr, "Portal preview identity: %s (temporary; use with portal auth issue --identity-path)\n", identity)
-	if err := safeexec.Run(cmd); err != nil && ctx.Err() == nil {
-		return fmt.Errorf("Portal preview: %w", err)
-	}
-	return nil
 }
 
 func isCLIStaleUnixSocketDialError(err error) bool {
